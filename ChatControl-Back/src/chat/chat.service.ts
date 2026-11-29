@@ -1155,7 +1155,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     if (lastInIndex === -1) return null;
     const lastIn = ordered[lastInIndex];
     const customerMessage = lastIn?.body || '';
-    if (!customerMessage.trim()) return null;
+    const isAudioMessage =
+      lastIn?.type === MessageType.AUDIO && Boolean(lastIn?.mediaUrl);
+    if (!customerMessage.trim() && !isAudioMessage) return null;
 
     // 3. Si ya respondimos a este mensaje entrante específicamente, omitir
     if (this.repliedIncomingMsgIds.has(lastIn.id)) {
@@ -1250,12 +1252,27 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         // Consumir Fidel MCP Server (Cerebro Central comercial o Entrenamiento)
         const mcpResult = await this.fidelMcp.sendTurn({
           conversationId,
-          message: customerMessage,
+          message: customerMessage || undefined,
+          audioUrl: isAudioMessage ? lastIn.mediaUrl || undefined : undefined,
+          audioMimeType: isAudioMessage
+            ? (lastIn as any).mimeType || undefined
+            : undefined,
           trainingMode: inTraining,
           trainerName: 'Entrenador',
           adContext,
           broadcastContext,
         });
+
+        if (isAudioMessage && mcpResult.transcribedText?.trim() && !customerMessage.trim()) {
+          try {
+            await this.prisma.message.update({
+              where: { id: lastIn.id },
+              data: { body: mcpResult.transcribedText.trim() },
+            });
+          } catch {
+            // No bloquear respuesta de Fidel si falla guardar la transcripción en UI
+          }
+        }
 
         if (mcpResult.ignoredByAi || !mcpResult.replyText) {
           this.logger.log(`Fidel MCP está en Modo Espejo (HUMAN_ACTIVE) para conv=${conversationId}`);
