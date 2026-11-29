@@ -21,6 +21,7 @@ export interface FidelMcpTurnResult {
   tenantName: string;
   status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED';
   ignoredByAi?: boolean;
+  transcribedText?: string | null;
   replyText: string | null;
   detectedProductKey: 'ia_docencia' | 'aws_pack' | 'krake_mentor' | 'custom_software' | string;
   previousProductKey?: string;
@@ -59,7 +60,9 @@ export class FidelMcpClientService {
 
   async sendTurn(params: {
     conversationId: string;
-    message: string;
+    message?: string;
+    audioUrl?: string;
+    audioMimeType?: string;
     senderRole?: 'user' | 'human_agent';
     trainingMode?: boolean;
     trainerName?: string;
@@ -87,7 +90,9 @@ export class FidelMcpClientService {
           },
           body: JSON.stringify({
             sessionId: params.conversationId,
-            message: params.message,
+            message: params.message || undefined,
+            audioUrl: params.audioUrl,
+            audioMimeType: params.audioMimeType,
             senderRole: params.senderRole || 'user',
             trainingMode: params.trainingMode ?? false,
             trainerName: params.trainerName,
