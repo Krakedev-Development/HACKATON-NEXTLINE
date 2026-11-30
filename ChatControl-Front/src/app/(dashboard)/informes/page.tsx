@@ -236,10 +236,12 @@ export default function InformesPage() {
         setMe(meData);
         setTags(await getTags());
 
-        // Filtro por agente: solo tiene sentido para ORG_ADMIN (un agente ya ve solo lo suyo)
+        // Filtro por agente: para ORG_ADMIN y SALES_LEADER (un agente ya ve solo lo suyo)
         if (meData.role === 'ORG_ADMIN') {
           const status = await getCrmStatus().catch(() => null);
           setCrmConnected(Boolean(status?.connected));
+        }
+        if (meData.role === 'ORG_ADMIN' || meData.role === 'SALES_LEADER') {
           const orgUsers = await getOrgUsers();
           const agentUsers = orgUsers.filter(u => u.role === 'AGENT');
           setAgents(agentUsers);
@@ -525,8 +527,8 @@ export default function InformesPage() {
             </select>
           </div>
 
-          {/* Agent filter (solo ORG_ADMIN) */}
-          {me?.role === 'ORG_ADMIN' && agents.length > 0 && (
+          {/* Agent filter (ORG_ADMIN y SALES_LEADER) */}
+          {(me?.role === 'ORG_ADMIN' || me?.role === 'SALES_LEADER') && agents.length > 0 && (
             <div style={{ marginTop: '0.75rem', padding: '0.65rem 0.75rem', borderRadius: '10px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
               <p style={{ margin: '0 0 0.5rem', fontSize: '0.65rem', fontWeight: 800, color: '#555', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                 Filtrar por agente

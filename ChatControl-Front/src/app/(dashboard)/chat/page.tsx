@@ -412,7 +412,7 @@ export default function ChatPage() {
       if (m.isSandbox !== undefined) {
         setIsSandbox(m.isSandbox);
       }
-      if (m.role === 'ORG_ADMIN') {
+      if (m.role === 'ORG_ADMIN' || m.role === 'SALES_LEADER') {
         getOrgUsers({ assignable: true }).then(u => setOrgUsers(u)).catch(() => {});
       }
     }).catch(() => {});

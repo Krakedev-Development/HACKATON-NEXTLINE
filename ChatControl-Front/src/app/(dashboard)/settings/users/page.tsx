@@ -88,7 +88,7 @@ export default function OrgUsersPage() {
   const router = useRouter();
   const [users, setUsers] = useState<OrgUserRow[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'ALL' | 'AGENT' | 'ORG_ADMIN'>('ALL');
+  const [roleFilter, setRoleFilter] = useState<'ALL' | 'AGENT' | 'SALES_LEADER' | 'ORG_ADMIN'>('ALL');
   const [loading, setLoading] = useState(true);
   
   // Paginación
@@ -105,7 +105,7 @@ export default function OrgUsersPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState<'AGENT' | 'ORG_ADMIN'>('AGENT');
+  const [role, setRole] = useState<'AGENT' | 'SALES_LEADER' | 'ORG_ADMIN'>('AGENT');
   
   // Form State (Edit)
   const [editName, setEditName] = useState('');
@@ -285,6 +285,7 @@ export default function OrgUsersPage() {
           >
             <option value="ALL" style={{ background: '#0d0d0d' }}>Todos los Roles</option>
             <option value="ORG_ADMIN" style={{ background: '#0d0d0d' }}>Administradores</option>
+            <option value="SALES_LEADER" style={{ background: '#0d0d0d' }}>Líderes de Ventas</option>
             <option value="AGENT" style={{ background: '#0d0d0d' }}>Agentes</option>
           </select>
         </div>
@@ -324,7 +325,7 @@ export default function OrgUsersPage() {
                   <tr key={u.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.02)', transition: 'background 0.2s ease', opacity: u.isActive ? 1 : 0.5 }} className="table-row-hover">
                     <td style={{ padding: '1rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <div style={{ width: 32, height: 32, borderRadius: '10px', background: u.role === 'ORG_ADMIN' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: u.role === 'ORG_ADMIN' ? '#EF4444' : '#444' }}>
+                        <div style={{ width: 32, height: 32, borderRadius: '10px', background: u.role === 'ORG_ADMIN' ? 'rgba(239, 68, 68, 0.1)' : u.role === 'SALES_LEADER' ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255, 255, 255, 0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: u.role === 'ORG_ADMIN' ? '#EF4444' : u.role === 'SALES_LEADER' ? '#FBBF24' : '#444' }}>
                           <PersonIcon />
                         </div>
                         <span style={{ fontSize: '0.9rem', color: '#F2F2F2', fontWeight: 700 }}>{u.displayName || 'Sin Nombre'}</span>
@@ -335,8 +336,8 @@ export default function OrgUsersPage() {
                     </td>
                     <td style={{ padding: '1rem', fontSize: '0.85rem', color: '#666' }}>{u.email}</td>
                     <td style={{ padding: '1rem' }}>
-                      <span style={{ fontSize: '0.65rem', fontWeight: 900, padding: '0.2rem 0.6rem', borderRadius: 6, background: u.role === 'ORG_ADMIN' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255,255,255,0.05)', color: u.role === 'ORG_ADMIN' ? '#EF4444' : '#666', textTransform: 'uppercase' }}>
-                        {u.role === 'ORG_ADMIN' ? 'Admin' : 'Agente'}
+                      <span style={{ fontSize: '0.65rem', fontWeight: 900, padding: '0.2rem 0.6rem', borderRadius: 6, background: u.role === 'ORG_ADMIN' ? 'rgba(239, 68, 68, 0.1)' : u.role === 'SALES_LEADER' ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255,255,255,0.05)', color: u.role === 'ORG_ADMIN' ? '#EF4444' : u.role === 'SALES_LEADER' ? '#FBBF24' : '#666', textTransform: 'uppercase' }}>
+                        {u.role === 'ORG_ADMIN' ? 'Admin' : u.role === 'SALES_LEADER' ? 'Líder de Ventas' : 'Agente'}
                       </span>
                     </td>
                     <td style={{ padding: '1rem', textAlign: 'right', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
@@ -483,9 +484,10 @@ export default function OrgUsersPage() {
                 <label style={{ fontSize: '0.7rem', fontWeight: 800, color: '#444', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Nivel de Acceso</label>
                 <SelectPicker
                   value={role}
-                  onChange={(v) => setRole(v as 'AGENT' | 'ORG_ADMIN')}
+                  onChange={(v) => setRole(v as 'AGENT' | 'SALES_LEADER' | 'ORG_ADMIN')}
                   options={[
                     { value: 'AGENT', label: 'Agente (Solo Chat)' },
+                    { value: 'SALES_LEADER', label: 'Líder de Ventas' },
                     { value: 'ORG_ADMIN', label: 'Administrador (Total)' },
                   ]}
                 />
@@ -531,6 +533,7 @@ export default function OrgUsersPage() {
                     style={{ width: '100%', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: 12, padding: '0.85rem 1rem', color: 'white', outline: 'none', appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23EF4444' stroke-width='2.5'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 1rem center', backgroundSize: '1rem' }}
                   >
                     <option value="AGENT" style={{ background: '#0d0d0d' }}>Agente</option>
+                    <option value="SALES_LEADER" style={{ background: '#0d0d0d' }}>Líder de Ventas</option>
                     <option value="ORG_ADMIN" style={{ background: '#0d0d0d' }}>Administrador</option>
                   </select>
                 </div>

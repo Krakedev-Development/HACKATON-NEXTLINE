@@ -110,7 +110,9 @@ export default function Sidebar() {
           <span className={styles.navUserOrg}>
             {myRole === 'SUPER_ADMIN' 
               ? 'Administrador Central' 
-              : (myRole === 'AGENT' ? (myDisplayName || 'Agente') : (myOrgName || 'Cargando...'))
+              : myRole === 'SALES_LEADER'
+                ? (myDisplayName || 'Líder de Ventas')
+                : (myRole === 'AGENT' ? (myDisplayName || 'Agente') : (myOrgName || 'Cargando...'))
             }
           </span>
           <span className={styles.navUserEmail}>{myEmail || ''}</span>

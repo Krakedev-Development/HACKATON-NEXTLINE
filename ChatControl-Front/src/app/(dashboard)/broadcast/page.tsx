@@ -1957,7 +1957,7 @@ export default function BroadcastPage() {
                     placeholder="Seleccionar etiqueta..."
                   />
 
-                  {me?.role === 'ORG_ADMIN' && (
+                  {(me?.role === 'ORG_ADMIN' || me?.role === 'SALES_LEADER') && (
                     <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <input
                         type="text"
