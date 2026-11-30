@@ -14,7 +14,7 @@ import { AssignRunTagDto } from './dto/assign-run-tag.dto';
 
 @Controller('broadcast')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class BroadcastController {
   constructor(private readonly broadcast: BroadcastService) {}
 

@@ -21,22 +21,23 @@ class CreateOrgUserDto {
   @IsString()
   displayName?: string;
 
-  @IsIn([UserRole.AGENT, UserRole.ORG_ADMIN])
+  @IsIn([UserRole.AGENT, UserRole.SALES_LEADER, UserRole.ORG_ADMIN])
   role!: UserRole;
 }
 
 @Controller('org/users')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN)
 export class OrgUsersController {
   constructor(private readonly orgUsers: OrgUsersService) {}
 
   @Get()
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   list(@CurrentUser() user: AuthUser, @Query('assignable') assignable?: string) {
     return this.orgUsers.list(user.organizationId!, assignable === 'true');
   }
 
   @Post()
+  @Roles(UserRole.ORG_ADMIN)
   @UsePipes(new ValidationPipe({ whitelist: true }))
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateOrgUserDto) {
     return this.orgUsers.create(user.organizationId!, {
@@ -48,11 +49,13 @@ export class OrgUsersController {
   }
 
   @Patch(':id/deactivate')
+  @Roles(UserRole.ORG_ADMIN)
   deactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.orgUsers.deactivate(user.organizationId!, id, user.userId);
   }
 
   @Patch(':id/reactivate')
+  @Roles(UserRole.ORG_ADMIN)
   reactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.orgUsers.reactivate(user.organizationId!, id);
   }

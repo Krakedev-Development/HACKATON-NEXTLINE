@@ -12,7 +12,7 @@ import { UpdateContactDto } from './dto/update-contact.dto';
 
 @Controller('contacts')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class ContactsController {
   constructor(private readonly contacts: ContactsService) {}
 
@@ -144,7 +144,7 @@ export class ContactsController {
   }
 
   @Post('agent-contacts')
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async getAgentContacts(
     @CurrentUser() user: AuthUser,
     @Body() body: { agentIds: string[]; dateFrom?: string; dateTo?: string; interestStatus?: string },

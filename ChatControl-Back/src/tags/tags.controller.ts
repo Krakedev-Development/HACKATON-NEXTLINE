@@ -10,7 +10,7 @@ import { TagsService } from './tags.service';
 
 @Controller('tags')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class TagsController {
   constructor(private readonly tagsService: TagsService) {}
 
@@ -20,19 +20,19 @@ export class TagsController {
   }
 
   @Post()
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async create(@CurrentUser() user: AuthUser, @Body() body: { name: string }) {
     return this.tagsService.create(user.organizationId!, body.name);
   }
 
   @Patch(':id')
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { name: string }) {
     return this.tagsService.update(user.organizationId!, id, body.name);
   }
 
   @Delete(':id')
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     await this.tagsService.remove(user.organizationId!, id);
     return { ok: true };

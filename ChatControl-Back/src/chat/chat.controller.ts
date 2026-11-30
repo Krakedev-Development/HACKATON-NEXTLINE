@@ -105,7 +105,7 @@ class SimulateMessageDto {
 
 @Controller('chat')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class ChatController {
   constructor(
     private readonly chat: ChatService,
