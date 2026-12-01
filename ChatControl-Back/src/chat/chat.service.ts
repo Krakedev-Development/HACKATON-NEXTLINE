@@ -348,8 +348,24 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     return this.conversationsQuery.searchByMessage(organizationId, query, userId, userRole);
   }
 
-  async markConversationAsRead(conversationId: string, organizationId: string): Promise<void> {
-    await this.assertConversationInOrg(conversationId, organizationId);
+  async markConversationAsRead(
+    conversationId: string,
+    organizationId: string,
+    userId?: string,
+    userRole?: string,
+  ): Promise<void> {
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, contact: { organizationId } },
+      select: { id: true, assignedToUserId: true },
+    });
+    if (!conv) throw new NotFoundException('Conversación no encontrada');
+    if (
+      (userRole === 'SALES_LEADER' || userRole === 'AGENT') &&
+      userId &&
+      conv.assignedToUserId !== userId
+    ) {
+      return;
+    }
     const latestMessage = await this.prisma.message.findFirst({
       where: { conversationId },
       orderBy: { whatsappTimestamp: 'desc' },
@@ -592,9 +608,18 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     text: string;
     fromAi?: boolean;
     sentByUserId?: string | null;
+    userRole?: string;
     replyToId?: string;
     isBroadcast?: boolean;
   }): Promise<Message> {
+    if (params.userRole) {
+      await this.assertCanWriteConversation(
+        params.conversationId,
+        params.organizationId,
+        params.sentByUserId ?? undefined,
+        params.userRole,
+      );
+    }
     const conv = await this.assertCanSendAndGetConversation(params.organizationId, params.conversationId);
     const lastUserMessageAt = conv.lastUserMessageAt ? new Date(conv.lastUserMessageAt) : null;
 
@@ -731,7 +756,16 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     file: any;
     type: MessageType;
     sentByUserId?: string | null;
+    userRole?: string;
   }): Promise<Message> {
+    if (params.userRole) {
+      await this.assertCanWriteConversation(
+        params.conversationId,
+        params.organizationId,
+        params.sentByUserId ?? undefined,
+        params.userRole,
+      );
+    }
     const conv = await this.assertCanSendAndGetConversation(params.organizationId, params.conversationId);
 
     const { buffer, mimetype, transcoded } = await ensureWhatsAppCompatibleVideo(
@@ -802,8 +836,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   async generateAiReply(
     organizationId: string,
     conversationId: string,
+    userId?: string,
+    userRole?: string,
   ): Promise<{ text: string; usedFallbackModel?: boolean }> {
-    await this.assertConversationInOrg(conversationId, organizationId);
+    if (userRole) {
+      await this.assertCanWriteConversation(conversationId, organizationId, userId, userRole);
+    } else {
+      await this.assertConversationInOrg(conversationId, organizationId);
+    }
     
     const rows = await this.prisma.message.findMany({
       where: { conversationId },
@@ -883,6 +923,27 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
     if (userRole === 'AGENT' && userId && conv.assignedToUserId !== userId) {
       throw new ForbiddenException('No tienes acceso a esta conversación');
+    }
+  }
+
+  private async assertCanWriteConversation(
+    conversationId: string,
+    organizationId: string,
+    userId?: string,
+    userRole?: string,
+  ): Promise<void> {
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, contact: { organizationId } },
+      select: { id: true, assignedToUserId: true },
+    });
+    if (!conv) throw new NotFoundException('Conversación no encontrada');
+
+    if (
+      (userRole === 'AGENT' || userRole === 'SALES_LEADER') &&
+      userId &&
+      conv.assignedToUserId !== userId
+    ) {
+      throw new ForbiddenException('Solo puedes enviar mensajes o modificar chats asignados a ti');
     }
   }
 
@@ -1406,8 +1467,18 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async setConversationAiActive(conversationId: string, organizationId: string, isAiActive: boolean): Promise<boolean> {
-    await this.assertConversationInOrg(conversationId, organizationId);
+  async setConversationAiActive(
+    conversationId: string,
+    organizationId: string,
+    isAiActive: boolean,
+    userId?: string,
+    userRole?: string,
+  ): Promise<boolean> {
+    if (userRole) {
+      await this.assertCanWriteConversation(conversationId, organizationId, userId, userRole);
+    } else {
+      await this.assertConversationInOrg(conversationId, organizationId);
+    }
     if (!isAiActive) {
       this.cancelFidelAutoReply(conversationId);
       void this.fidelMcp.setSessionStatus(conversationId, 'HUMAN_ACTIVE');
