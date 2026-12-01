@@ -168,7 +168,7 @@ export class ChatController {
 
   @Patch('conversations/:id/read')
   async markAsRead(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    await this.chat.markConversationAsRead(id, user.organizationId!);
+    await this.chat.markConversationAsRead(id, user.organizationId!, user.userId, user.role);
     return { ok: true };
   }
 
@@ -188,6 +188,7 @@ export class ChatController {
       conversationId: id,
       text: dto.text,
       sentByUserId: user.userId,
+      userRole: user.role,
       replyToId: dto.replyToId,
     });
     return { ok: true, message: msg };
@@ -216,13 +217,19 @@ export class ChatController {
       file,
       type: type as any,
       sentByUserId: user.userId,
+      userRole: user.role,
     });
     return { ok: true, message: msg };
   }
 
   @Post('conversations/:id/generate-reply')
   async generateReply(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    const { text, usedFallbackModel } = await this.chat.generateAiReply(user.organizationId!, id);
+    const { text, usedFallbackModel } = await this.chat.generateAiReply(
+      user.organizationId!,
+      id,
+      user.userId,
+      user.role,
+    );
     return { ok: true, text, usedFallbackModel };
   }
 
@@ -255,11 +262,18 @@ export class ChatController {
     @Body() body: ToggleAiDto,
   ) {
     if (!user.organizationId) throw new BadRequestException('Usuario sin organización');
-    const isAiActive = await this.chat.setConversationAiActive(id, user.organizationId, body.isAiActive);
+    const isAiActive = await this.chat.setConversationAiActive(
+      id,
+      user.organizationId,
+      body.isAiActive,
+      user.userId,
+      user.role,
+    );
     return { ok: true, isAiActive };
   }
 
   @Post('simulator/message')
+  @Roles(UserRole.ORG_ADMIN)
   async simulateMessage(
     @CurrentUser() user: AuthUser,
     @Body() body: SimulateMessageDto,
@@ -301,6 +315,7 @@ export class ChatController {
   }
 
   @Post('fidel-global')
+  @Roles(UserRole.ORG_ADMIN)
   async setFidelGlobalStatus(
     @CurrentUser() user: AuthUser,
     @Body() body: ToggleGlobalAiDto,
@@ -325,6 +340,7 @@ export class ChatController {
   }
 
   @Patch('conversations/:id/toggle-training')
+  @Roles(UserRole.ORG_ADMIN)
   async toggleTrainingMode(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
@@ -343,6 +359,7 @@ export class ChatController {
   }
 
   @Post('fidel/rules')
+  @Roles(UserRole.ORG_ADMIN)
   async createFidelRule(
     @CurrentUser() user: AuthUser,
     @Body() body: CreateFidelRuleDto,
@@ -358,6 +375,7 @@ export class ChatController {
   }
 
   @Patch('fidel/rules/:ruleId')
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async toggleFidelRule(
     @CurrentUser() user: AuthUser,
     @Param('ruleId') ruleId: string,
@@ -369,6 +387,7 @@ export class ChatController {
   }
 
   @Delete('fidel/rules/:ruleId')
+  @Roles(UserRole.ORG_ADMIN)
   async deleteFidelRule(
     @CurrentUser() user: AuthUser,
     @Param('ruleId') ruleId: string,
@@ -379,6 +398,7 @@ export class ChatController {
   }
 
   @Post('fidel/training-turn')
+  @Roles(UserRole.ORG_ADMIN)
   async runSandboxTrainingTurn(
     @CurrentUser() user: AuthUser,
     @Body() body: SandboxTrainingTurnDto,
