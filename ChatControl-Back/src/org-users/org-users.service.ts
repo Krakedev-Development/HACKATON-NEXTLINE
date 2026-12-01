@@ -21,7 +21,7 @@ export class OrgUsersService {
   async list(organizationId: string, assignableOnly = false) {
     const where: any = { organizationId };
     if (assignableOnly) {
-      where.role = UserRole.AGENT;
+      where.role = { in: [UserRole.AGENT, UserRole.SALES_LEADER] };
       where.isActive = true;
     }
     return this.prisma.user.findMany({
@@ -200,7 +200,7 @@ export class OrgUsersService {
       },
     });
 
-    if (params.role && params.role !== UserRole.AGENT) {
+    if (params.role && params.role !== UserRole.AGENT && params.role !== UserRole.SALES_LEADER) {
       const configuredIds = await this.integrations.getLeadAssignmentAgents(organizationId);
       if (configuredIds.includes(targetUserId)) {
         await this.integrations.updateLeadAssignmentAgents(

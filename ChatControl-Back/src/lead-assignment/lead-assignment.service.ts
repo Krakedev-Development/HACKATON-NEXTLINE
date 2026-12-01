@@ -90,7 +90,7 @@ export class LeadAssignmentService {
     const where: any = {
       organizationId,
       isActive: true,
-      role: UserRole.AGENT,
+      role: { in: [UserRole.AGENT, UserRole.SALES_LEADER] },
     };
     if (configuredIds.length > 0) {
       where.id = { in: configuredIds };

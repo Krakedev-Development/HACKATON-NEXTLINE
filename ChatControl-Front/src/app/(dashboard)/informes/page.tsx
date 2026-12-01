@@ -243,7 +243,7 @@ export default function InformesPage() {
         }
         if (meData.role === 'ORG_ADMIN' || meData.role === 'SALES_LEADER') {
           const orgUsers = await getOrgUsers();
-          const agentUsers = orgUsers.filter(u => u.role === 'AGENT');
+          const agentUsers = orgUsers.filter(u => u.role === 'AGENT' || u.role === 'SALES_LEADER');
           setAgents(agentUsers);
         }
       } catch (err) { }
