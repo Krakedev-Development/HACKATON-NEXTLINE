@@ -199,7 +199,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { ok: true };
   }
 
-  emitNewMessage(organizationId: string, conversationId: string, message: Message): void {
+  emitNewMessage(
+    organizationId: string,
+    conversationId: string,
+    message: Message,
+    options?: { broadcastSilentOrg?: boolean },
+  ): void {
     const payload: NewMessagePayload = {
       conversationId,
       message: {
@@ -219,10 +224,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       },
       companyId: organizationId,
     };
-    if (organizationId) {
-      this.server.to(`org:${organizationId}`).emit('new_message', payload);
+    if (options?.broadcastSilentOrg) {
+      if (conversationId) {
+        this.server.to(`conversation:${conversationId}`).emit('new_message', payload);
+      }
+      return;
     }
-    if (conversationId) {
+    if (organizationId && conversationId) {
+      this.server.to(`org:${organizationId}`).to(`conversation:${conversationId}`).emit('new_message', payload);
+    } else if (organizationId) {
+      this.server.to(`org:${organizationId}`).emit('new_message', payload);
+    } else if (conversationId) {
       this.server.to(`conversation:${conversationId}`).emit('new_message', payload);
     }
   }
