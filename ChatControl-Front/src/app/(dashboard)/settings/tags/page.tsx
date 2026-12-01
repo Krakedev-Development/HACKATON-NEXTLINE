@@ -178,8 +178,8 @@ export default function TagsPage() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem' }}>
 
-          {/* Formulario de Creación (Solo ORG_ADMIN) */}
-          {myRole === 'ORG_ADMIN' && (
+          {/* Formulario de Creación (ORG_ADMIN y SALES_LEADER) */}
+          {(myRole === 'ORG_ADMIN' || myRole === 'SALES_LEADER') && (
             <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 16, padding: '1.5rem' }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#F2F2F2', marginBottom: '1.25rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Crear Nueva Etiqueta
@@ -252,7 +252,7 @@ export default function TagsPage() {
                       <th style={{ padding: '1rem', color: '#8C8C8C', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Nombre</th>
                       <th style={{ padding: '1rem', color: '#8C8C8C', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Contactos</th>
                       <th style={{ padding: '1rem', color: '#8C8C8C', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Fecha de Creación</th>
-                      {myRole === 'ORG_ADMIN' && <th style={{ padding: '1rem', color: '#8C8C8C', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Acciones</th>}
+                      {(myRole === 'ORG_ADMIN' || myRole === 'SALES_LEADER') && <th style={{ padding: '1rem', color: '#8C8C8C', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Acciones</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -279,7 +279,7 @@ export default function TagsPage() {
                           <td style={{ padding: '1rem', fontSize: '0.85rem', color: '#666' }}>
                             {new Date(t.createdAt).toLocaleDateString()} {new Date(t.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </td>
-                          {myRole === 'ORG_ADMIN' && (
+                          {(myRole === 'ORG_ADMIN' || myRole === 'SALES_LEADER') && (
                             <td style={{ padding: '1rem', textAlign: 'right' }}>
                               <div style={{ display: 'inline-flex', gap: '0.75rem' }}>
                                 {isEditing ? (

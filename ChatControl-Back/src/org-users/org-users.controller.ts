@@ -25,6 +25,22 @@ class CreateOrgUserDto {
   role!: UserRole;
 }
 
+class UpdateOrgUserDto {
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsIn([UserRole.AGENT, UserRole.SALES_LEADER, UserRole.ORG_ADMIN])
+  role?: UserRole;
+}
+
+class ResetOrgUserPasswordDto {
+  @IsString()
+  @MinLength(6)
+  newPassword!: string;
+}
+
 @Controller('org/users')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
 export class OrgUsersController {
@@ -58,5 +74,30 @@ export class OrgUsersController {
   @Roles(UserRole.ORG_ADMIN)
   reactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.orgUsers.reactivate(user.organizationId!, id);
+  }
+
+  @Patch(':id/password')
+  @Roles(UserRole.ORG_ADMIN)
+  @UsePipes(new ValidationPipe({ whitelist: true }))
+  resetPassword(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ResetOrgUserPasswordDto,
+  ) {
+    return this.orgUsers.resetPassword(user.organizationId!, id, dto.newPassword);
+  }
+
+  @Patch(':id')
+  @Roles(UserRole.ORG_ADMIN)
+  @UsePipes(new ValidationPipe({ whitelist: true }))
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateOrgUserDto,
+  ) {
+    return this.orgUsers.update(user.organizationId!, id, user.userId, {
+      displayName: dto.displayName,
+      role: dto.role,
+    });
   }
 }

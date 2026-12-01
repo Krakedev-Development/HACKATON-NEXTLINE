@@ -160,4 +160,71 @@ export class OrgUsersService {
 
     return { reactivatedUser: user.email };
   }
+
+  async update(
+    organizationId: string,
+    targetUserId: string,
+    adminUserId: string,
+    params: { displayName?: string; role?: UserRole },
+  ) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: targetUserId, organizationId },
+    });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+
+    if (params.role === UserRole.SUPER_ADMIN) {
+      throw new BadRequestException('No se puede asignar super admin desde la empresa');
+    }
+    if (user.id === adminUserId && params.role && params.role !== UserRole.ORG_ADMIN) {
+      throw new BadRequestException('No puedes cambiar tu propio rol de administrador');
+    }
+
+    const data: { displayName?: string | null; role?: UserRole } = {};
+    if (params.displayName !== undefined) {
+      data.displayName = params.displayName.trim() || null;
+    }
+    if (params.role !== undefined) {
+      data.role = params.role;
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetUserId },
+      data,
+      select: {
+        id: true,
+        email: true,
+        displayName: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    if (params.role && params.role !== UserRole.AGENT) {
+      const configuredIds = await this.integrations.getLeadAssignmentAgents(organizationId);
+      if (configuredIds.includes(targetUserId)) {
+        await this.integrations.updateLeadAssignmentAgents(
+          organizationId,
+          configuredIds.filter((id) => id !== targetUserId),
+        );
+      }
+    }
+
+    return updated;
+  }
+
+  async resetPassword(organizationId: string, targetUserId: string, newPassword: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: targetUserId, organizationId },
+    });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: { passwordHash },
+    });
+
+    return { success: true };
+  }
 }
