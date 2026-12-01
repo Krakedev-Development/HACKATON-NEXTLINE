@@ -392,8 +392,10 @@ export default function ChatPage() {
   const conversationsRef = useRef<Conversation[]>([]);
   const myUserIdRef = useRef<string | null>(null);
   const myUserRoleRef = useRef<string | null>(null);
+  const myUserEmailRef = useRef<string | null>(null);
   const [myUserId, setMyUserId] = useState<string | null>(null);
   const [myUserRole, setMyUserRole] = useState<string | null>(null);
+  const [myUserEmail, setMyUserEmail] = useState<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -414,8 +416,10 @@ export default function ChatPage() {
     getMe().then(m => {
       myUserIdRef.current = m.id;
       myUserRoleRef.current = m.role;
+      myUserEmailRef.current = m.email;
       setMyUserId(m.id);
       setMyUserRole(m.role);
+      setMyUserEmail(m.email);
       if (m.isSandbox !== undefined) {
         setIsSandbox(m.isSandbox);
       }
@@ -870,6 +874,7 @@ export default function ChatPage() {
 
   const userRole = myUserRole ?? myUserRoleRef.current;
   const currentUserId = myUserId ?? myUserIdRef.current;
+  const currentUserEmail = myUserEmail ?? myUserEmailRef.current;
 
   const filteredUsers = orgUsers
     .filter(u => {
@@ -1085,14 +1090,22 @@ export default function ChatPage() {
   );
 
   const selectedConv = conversations.find(c => c.id === selectedId);
-  const isReadOnlySupervisor =
-    userRole === 'SALES_LEADER' &&
-    (!selectedConv || selectedConv.assignedToUserId !== currentUserId);
   const assignedAgentObj = selectedConv?.assignedToUserId
     ? orgUsers.find(u => u.id === selectedConv.assignedToUserId)
     : null;
+  const isAssignedToCurrentUser = Boolean(
+    selectedConv &&
+      ((currentUserId && selectedConv.assignedToUserId === currentUserId) ||
+        (currentUserEmail &&
+          assignedAgentObj?.email &&
+          assignedAgentObj.email.toLowerCase() === currentUserEmail.toLowerCase())),
+  );
+  const isReadOnlySupervisor =
+    userRole === 'SALES_LEADER' &&
+    Boolean(currentUserId || currentUserEmail) &&
+    !isAssignedToCurrentUser;
   const assignedAgentLabel = assignedAgentObj
-    ? (assignedAgentObj.displayName || assignedAgentObj.email)
+    ? (assignedAgentObj.displayName ? `${assignedAgentObj.displayName} (${assignedAgentObj.email})` : assignedAgentObj.email)
     : null;
 
   useEffect(() => {
