@@ -208,7 +208,11 @@ export class CrmIntegrationsController {
       return { ok: false, error: 'Credenciales inválidas' };
     }
     const agents = await this.prisma.user.findMany({
-      where: { organizationId: integration.organizationId, role: UserRole.AGENT, isActive: true },
+      where: {
+        organizationId: integration.organizationId,
+        role: { in: [UserRole.AGENT, UserRole.SALES_LEADER] },
+        isActive: true,
+      },
       select: { id: true, email: true, displayName: true },
       orderBy: { email: 'asc' },
     });
