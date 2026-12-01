@@ -389,8 +389,11 @@ export default function ChatPage() {
   
   const socketRef = useRef<Socket | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  const conversationsRef = useRef<Conversation[]>([]);
   const myUserIdRef = useRef<string | null>(null);
   const myUserRoleRef = useRef<string | null>(null);
+  const [myUserId, setMyUserId] = useState<string | null>(null);
+  const [myUserRole, setMyUserRole] = useState<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isLoadingOlderRef = useRef(false);
@@ -400,6 +403,7 @@ export default function ChatPage() {
   const recentlySentIdsRef = useRef<Set<string>>(new Set());
 
   selectedIdRef.current = selectedId;
+  conversationsRef.current = conversations;
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -409,6 +413,8 @@ export default function ChatPage() {
     getMe().then(m => {
       myUserIdRef.current = m.id;
       myUserRoleRef.current = m.role;
+      setMyUserId(m.id);
+      setMyUserRole(m.role);
       if (m.isSandbox !== undefined) {
         setIsSandbox(m.isSandbox);
       }
@@ -459,13 +465,19 @@ export default function ChatPage() {
           // Mensaje entrante del contacto: agregar normalmente
           return [...prev, { ...payload.message, status: payload.message.status || 'RECEIVED' }];
         });
-        markConversationAsRead(payload.conversationId).catch(() => {});
+        const activeConv = conversationsRef.current.find(c => c.id === payload.conversationId);
+        const canMarkRead =
+          myUserRoleRef.current !== 'SALES_LEADER' ||
+          activeConv?.assignedToUserId === myUserIdRef.current;
+        if (canMarkRead) {
+          markConversationAsRead(payload.conversationId).catch(() => {});
+        }
         setConversations(prev =>
           prev.map(c =>
             c.id === payload.conversationId
               ? {
                   ...c,
-                  unreadCount: 0,
+                  unreadCount: canMarkRead ? 0 : (c.unreadCount ?? 0) + (payload.message.fromUser ? 1 : 0),
                   lastMessagePreview: payload.message.text,
                   lastMessageAt: payload.message.timestamp,
                 }
@@ -582,9 +594,15 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!selectedId) return;
-    setConversations(prev =>
-      prev.map(c => (c.id === selectedId ? { ...c, unreadCount: 0 } : c))
-    );
+    const clickedConv = conversationsRef.current.find(c => c.id === selectedId);
+    const canMarkInitially =
+      myUserRoleRef.current !== 'SALES_LEADER' ||
+      clickedConv?.assignedToUserId === myUserIdRef.current;
+    if (canMarkInitially) {
+      setConversations(prev =>
+        prev.map(c => (c.id === selectedId ? { ...c, unreadCount: 0 } : c))
+      );
+    }
     socketRef.current?.emit('join_conversation', { conversationId: selectedId });
     isLoadingOlderRef.current = false;
     (async () => {
@@ -607,7 +625,12 @@ export default function ChatPage() {
             prev.map(c => (c.id === selectedId ? { ...c, isAiActive: convRes.conversation!.isAiActive === true } : c))
           );
         }
-        await markConversationAsRead(selectedId);
+        const canReadConv =
+          myUserRoleRef.current !== 'SALES_LEADER' ||
+          convRes.conversation?.assignedToUserId === myUserIdRef.current;
+        if (canReadConv) {
+          await markConversationAsRead(selectedId);
+        }
       } catch (err) {} finally {
         setLoadingMessages(false);
         setLoadingMcpIntel(false);
@@ -664,10 +687,16 @@ export default function ChatPage() {
 
   const handleSelectConversation = (convId: string) => {
     setSelectedId(convId);
-    setConversations(prev =>
-      prev.map(c => (c.id === convId ? { ...c, unreadCount: 0 } : c))
-    );
-    markConversationAsRead(convId).catch(() => {});
+    const target = conversations.find(c => c.id === convId);
+    const canRead =
+      myUserRoleRef.current !== 'SALES_LEADER' ||
+      target?.assignedToUserId === myUserIdRef.current;
+    if (canRead) {
+      setConversations(prev =>
+        prev.map(c => (c.id === convId ? { ...c, unreadCount: 0 } : c))
+      );
+      markConversationAsRead(convId).catch(() => {});
+    }
   };
 
   async function handleSend() {
@@ -806,7 +835,8 @@ export default function ChatPage() {
     }
   }
 
-  const userRole = myUserRoleRef.current;
+  const userRole = myUserRole ?? myUserRoleRef.current;
+  const currentUserId = myUserId ?? myUserIdRef.current;
 
   const filteredUsers = orgUsers
     .filter(u => {
@@ -838,6 +868,7 @@ export default function ChatPage() {
   async function handleToggleAi() {
     if (!selectedId || togglingAi) return;
     const currentConv = conversations.find(c => c.id === selectedId);
+    if (userRole === 'SALES_LEADER' && currentConv?.assignedToUserId !== currentUserId) return;
     const nextState = currentConv?.isAiActive === true ? false : true;
     setTogglingAi(true);
     try {
@@ -1021,6 +1052,15 @@ export default function ChatPage() {
   );
 
   const selectedConv = conversations.find(c => c.id === selectedId);
+  const isReadOnlySupervisor =
+    userRole === 'SALES_LEADER' &&
+    (!selectedConv || selectedConv.assignedToUserId !== currentUserId);
+  const assignedAgentObj = selectedConv?.assignedToUserId
+    ? orgUsers.find(u => u.id === selectedConv.assignedToUserId)
+    : null;
+  const assignedAgentLabel = assignedAgentObj
+    ? (assignedAgentObj.displayName || assignedAgentObj.email)
+    : null;
 
   useEffect(() => {
     if (selectedConv) {
@@ -1143,41 +1183,46 @@ export default function ChatPage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setTargetGlobalState(!fidelGlobalActive);
-                setApplyToExistingCheck(false);
-                setGlobalAiModalOpen(true);
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                background: fidelGlobalActive ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)',
-                border: fidelGlobalActive ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255, 255, 255, 0.15)',
-                borderRadius: '8px',
-                padding: '0.35rem 0.65rem',
-                color: fidelGlobalActive ? '#6EE7B7' : '#F1F5F9',
-                fontSize: '0.66rem',
-                fontWeight: 800,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-              title="Configurar interruptor global de Fidel"
-            >
-              {fidelGlobalActive ? (
-                <PauseIcon style={{ width: '0.65rem', height: '0.65rem', color: '#6EE7B7' }} />
-              ) : (
-                <ZapIcon style={{ width: '0.65rem', height: '0.65rem', color: '#F1F5F9' }} />
-              )}
-              <span>{fidelGlobalActive ? 'Pausar' : 'Activar'}</span>
-            </button>
+            {userRole === 'ORG_ADMIN' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTargetGlobalState(!fidelGlobalActive);
+                  setApplyToExistingCheck(false);
+                  setGlobalAiModalOpen(true);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  background: fidelGlobalActive ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)',
+                  border: fidelGlobalActive ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255, 255, 255, 0.15)',
+                  borderRadius: '8px',
+                  padding: '0.35rem 0.65rem',
+                  color: fidelGlobalActive ? '#6EE7B7' : '#F1F5F9',
+                  fontSize: '0.66rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+                title="Configurar interruptor global de Fidel"
+              >
+                {fidelGlobalActive ? (
+                  <PauseIcon style={{ width: '0.65rem', height: '0.65rem', color: '#6EE7B7' }} />
+                ) : (
+                  <ZapIcon style={{ width: '0.65rem', height: '0.65rem', color: '#F1F5F9' }} />
+                )}
+                <span>{fidelGlobalActive ? 'Pausar' : 'Activar'}</span>
+              </button>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={() => setTrainingPanelOpen(true)}
+            onClick={() => {
+              if (userRole !== 'ORG_ADMIN') setTrainingTab('rules');
+              setTrainingPanelOpen(true);
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1194,11 +1239,11 @@ export default function ChatPage() {
               cursor: 'pointer',
               transition: 'all 0.15s ease',
             }}
-            title="Abrir Auditoría de Reglas Aprendidas y Simulador de Entrenamiento"
+            title={userRole === 'ORG_ADMIN' ? 'Abrir Auditoría de Reglas Aprendidas y Simulador de Entrenamiento' : 'Ver y activar/desactivar reglas de Fidel'}
           >
             <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
               <SparklesIcon style={{ width: '0.85rem', height: '0.85rem', color: '#F59E0B' }} />
-              <span>Entrenamiento & Reglas de Fidel</span>
+              <span>{userRole === 'ORG_ADMIN' ? 'Entrenamiento & Reglas de Fidel' : 'Reglas de Fidel'}</span>
             </span>
             <span style={{
               background: 'rgba(245, 158, 11, 0.2)',
@@ -1319,7 +1364,7 @@ export default function ChatPage() {
                 <button
                   type="button"
                   onClick={handleToggleAi}
-                  disabled={togglingAi}
+                  disabled={togglingAi || isReadOnlySupervisor}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1331,10 +1376,17 @@ export default function ChatPage() {
                     borderRadius: '10px',
                     fontSize: '0.72rem',
                     fontWeight: 800,
-                    cursor: 'pointer',
+                    cursor: (togglingAi || isReadOnlySupervisor) ? 'not-allowed' : 'pointer',
+                    opacity: isReadOnlySupervisor ? 0.65 : 1,
                     transition: 'all 0.2s',
                   }}
-                  title={selectedConv?.isAiActive === true ? 'Fidel responderá automáticamente. Click para pausarlo.' : 'Fidel está pausado. Click para reactivarlo.'}
+                  title={
+                    isReadOnlySupervisor
+                      ? 'Modo supervisión: no puedes alterar el estado de Fidel en chats de otros asesores'
+                      : selectedConv?.isAiActive === true
+                      ? 'Fidel responderá automáticamente. Click para pausarlo.'
+                      : 'Fidel está pausado. Click para reactivarlo.'
+                  }
                 >
                   {selectedConv?.isAiActive === true ? (
                     <BotIcon style={{ width: '0.85rem', height: '0.85rem', color: '#38BDF8' }} />
@@ -1344,29 +1396,31 @@ export default function ChatPage() {
                   <span>{selectedConv?.isAiActive === true ? 'Fidel Activo' : 'Control Asesor'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleToggleTrainingMode}
-                  disabled={togglingTraining}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    background: isTrainingMode ? 'rgba(245, 158, 11, 0.2)' : 'rgba(255, 255, 255, 0.03)',
-                    border: isTrainingMode ? '1px solid rgba(245, 158, 11, 0.55)' : '1px solid rgba(255, 255, 255, 0.08)',
-                    color: isTrainingMode ? '#FBBF24' : '#8C8C8C',
-                    padding: '0.6rem 0.95rem',
-                    borderRadius: '10px',
-                    fontSize: '0.72rem',
-                    fontWeight: 800,
-                    cursor: togglingTraining ? 'wait' : 'pointer',
-                    transition: 'all 0.2s',
-                  }}
-                  title={isTrainingMode ? 'Modo Entrenamiento ACTIVO en este chat (Roleplay y Aprendizaje). Click para volver a modo normal.' : 'Activar Modo Entrenamiento (Roleplay) para este contacto'}
-                >
-                  <ZapIcon style={{ width: '0.85rem', height: '0.85rem', color: isTrainingMode ? '#F59E0B' : '#8C8C8C' }} />
-                  <span>{isTrainingMode ? 'Entrenando' : 'Entrenar Chat'}</span>
-                </button>
+                {userRole === 'ORG_ADMIN' && (
+                  <button
+                    type="button"
+                    onClick={handleToggleTrainingMode}
+                    disabled={togglingTraining}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      background: isTrainingMode ? 'rgba(245, 158, 11, 0.2)' : 'rgba(255, 255, 255, 0.03)',
+                      border: isTrainingMode ? '1px solid rgba(245, 158, 11, 0.55)' : '1px solid rgba(255, 255, 255, 0.08)',
+                      color: isTrainingMode ? '#FBBF24' : '#8C8C8C',
+                      padding: '0.6rem 0.95rem',
+                      borderRadius: '10px',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: togglingTraining ? 'wait' : 'pointer',
+                      transition: 'all 0.2s',
+                    }}
+                    title={isTrainingMode ? 'Modo Entrenamiento ACTIVO en este chat (Roleplay y Aprendizaje). Click para volver a modo normal.' : 'Activar Modo Entrenamiento (Roleplay) para este contacto'}
+                  >
+                    <ZapIcon style={{ width: '0.85rem', height: '0.85rem', color: isTrainingMode ? '#F59E0B' : '#8C8C8C' }} />
+                    <span>{isTrainingMode ? 'Entrenando' : 'Entrenar Chat'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1711,14 +1765,16 @@ export default function ChatPage() {
                               </svg>
                             </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setReplyTarget(m)}
-                            title="Responder"
-                            style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex', color: '#555' }}
-                          >
-                            <ReplyIcon style={{ width: '0.8rem', height: '0.8rem' }} />
-                          </button>
+                          {!isReadOnlySupervisor && (
+                            <button
+                              type="button"
+                              onClick={() => setReplyTarget(m)}
+                              title="Responder"
+                              style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex', color: '#555' }}
+                            >
+                              <ReplyIcon style={{ width: '0.8rem', height: '0.8rem' }} />
+                            </button>
+                          )}
                           <span style={{ fontSize: '0.65rem', color: '#444', fontWeight: 700 }}>
                             {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
@@ -1740,95 +1796,117 @@ export default function ChatPage() {
 
             {/* Footer de Entrada */}
             <footer style={{ padding: '1.5rem 2rem', background: '#040404' }}>
-              {selectedFile && (
-                <div style={{ marginBottom: '0.75rem', padding: '0.75rem', background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                  {filePreview ? (
-                    <img src={filePreview} alt="Preview" style={{ width: '60px', height: '60px', borderRadius: '10px', objectFit: 'cover' }} />
-                  ) : (
-                    <div style={{ width: '60px', height: '60px', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#EF4444' }}>
-                      <svg style={{ width: '1.8rem', height: '1.8rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
-                      </svg>
+              {isReadOnlySupervisor ? (
+                <div style={{
+                  background: 'rgba(245, 158, 11, 0.06)',
+                  border: '1px solid rgba(245, 158, 11, 0.25)',
+                  borderRadius: '16px',
+                  padding: '1rem 1.25rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '1rem',
+                }}>
+                  <div style={{ fontSize: '0.82rem', color: '#FBBF24', fontWeight: 700 }}>
+                    Modo supervisión (solo lectura) — {assignedAgentLabel ? `Chat asignado a ${assignedAgentLabel}` : 'Chat no asignado a tu usuario'}.
+                    <span style={{ display: 'block', fontSize: '0.72rem', color: '#94A3B8', fontWeight: 500, marginTop: '0.2rem' }}>
+                      Solo puedes enviar mensajes e interactuar en los leads asignados directamente a ti.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {selectedFile && (
+                    <div style={{ marginBottom: '0.75rem', padding: '0.75rem', background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                      {filePreview ? (
+                        <img src={filePreview} alt="Preview" style={{ width: '60px', height: '60px', borderRadius: '10px', objectFit: 'cover' }} />
+                      ) : (
+                        <div style={{ width: '60px', height: '60px', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#EF4444' }}>
+                          <svg style={{ width: '1.8rem', height: '1.8rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+                          </svg>
+                        </div>
+                      )}
+                      <span style={{ flex: 1, fontSize: '0.8rem', color: '#8C8C8C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedFile.name}</span>
+                      <button onClick={clearFileSelection} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '8px', color: '#8C8C8C', padding: '0.4rem 0.8rem', cursor: 'pointer', fontSize: '0.7rem' }}>Cancelar</button>
+                      <button onClick={handleSendFile} disabled={uploading} style={{ background: '#EF4444', border: 'none', borderRadius: '10px', color: 'white', padding: '0.5rem 1.2rem', cursor: 'pointer', fontSize: '0.7rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        {uploading ? <Spinner size={12} /> : null}
+                        {uploading ? 'Subiendo...' : 'Enviar'}
+                      </button>
                     </div>
                   )}
-                  <span style={{ flex: 1, fontSize: '0.8rem', color: '#8C8C8C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedFile.name}</span>
-                  <button onClick={clearFileSelection} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '8px', color: '#8C8C8C', padding: '0.4rem 0.8rem', cursor: 'pointer', fontSize: '0.7rem' }}>Cancelar</button>
-                  <button onClick={handleSendFile} disabled={uploading} style={{ background: '#EF4444', border: 'none', borderRadius: '10px', color: 'white', padding: '0.5rem 1.2rem', cursor: 'pointer', fontSize: '0.7rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    {uploading ? <Spinner size={12} /> : null}
-                    {uploading ? 'Subiendo...' : 'Enviar'}
-                  </button>
-                </div>
-              )}
-              {replyTarget && (
-                <div style={{ marginBottom: '0.75rem', padding: '0.6rem 1rem', background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderLeft: '3px solid #EF4444', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                  <div style={{ flex: 1, overflow: 'hidden' }}>
-                    <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#EF4444' }}>
-                      Respondiendo a {replyTarget.fromUser ? (selectedConv?.name || 'Contacto') : 'ti'}
+                  {replyTarget && (
+                    <div style={{ marginBottom: '0.75rem', padding: '0.6rem 1rem', background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderLeft: '3px solid #EF4444', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                      <div style={{ flex: 1, overflow: 'hidden' }}>
+                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#EF4444' }}>
+                          Respondiendo a {replyTarget.fromUser ? (selectedConv?.name || 'Contacto') : 'ti'}
+                        </div>
+                        <div style={{ fontSize: '0.8rem', color: '#8C8C8C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {replyTarget.text || (replyTarget.type && replyTarget.type !== 'TEXT' ? `📎 ${replyTarget.type}` : '')}
+                        </div>
+                      </div>
+                      <button onClick={() => setReplyTarget(null)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '8px', color: '#8C8C8C', padding: '0.4rem 0.6rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Cancelar respuesta">
+                        <CloseIcon style={{ width: '0.75rem', height: '0.75rem' }} />
+                      </button>
                     </div>
-                    <div style={{ fontSize: '0.8rem', color: '#8C8C8C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {replyTarget.text || (replyTarget.type && replyTarget.type !== 'TEXT' ? `📎 ${replyTarget.type}` : '')}
+                  )}
+                  <div style={{ background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '20px', padding: '0.5rem', display: 'flex', alignItems: 'flex-end', gap: '0.5rem', boxShadow: '0 -10px 40px rgba(0,0,0,0.5)' }}>
+                    <button 
+                      onClick={() => fileInputRef.current?.click()}
+                      style={{ padding: '0.75rem', color: '#666', background: 'none', border: 'none', cursor: 'pointer' }} 
+                      title="Adjuntar"
+                      disabled={!canSend}
+                    >
+                      <PaperclipIcon />
+                    </button>
+                    <input 
+                      type="file" 
+                      ref={fileInputRef} 
+                      onChange={handleFileSelect} 
+                      style={{ display: 'none' }} 
+                    />
+                    <textarea 
+                      value={replyInput}
+                      onChange={(e) => setReplyInput(e.target.value)}
+                      onKeyDown={(e) => { if(e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+                      placeholder={canSend ? "Escribe un mensaje..." : "Ventana de 24h cerrada..."}
+                      disabled={!canSend}
+                      style={{ flex: 1, background: 'none', border: 'none', padding: '0.75rem 0', color: 'white', outline: 'none', fontSize: '0.95rem', resize: 'none', maxHeight: '150px' }}
+                    />
+                    <div style={{ display: 'flex', gap: '0.4rem', padding: '0.25rem' }}>
+                      <button 
+                        onClick={handleGenerateReply}
+                        disabled={generating || !canSend}
+                        style={{ padding: '0.75rem', borderRadius: '14px', background: 'rgba(239, 68, 68, 0.1)', color: '#EF4444', border: 'none', cursor: 'pointer', transition: 'all 0.2s', gap: '0.5rem' }}
+                        title="Asistente IA"
+                      >
+                        {generating ? <Spinner /> : <SparklesIcon />}
+                      </button>
+                      <button 
+                        onClick={handleSend}
+                        disabled={sending || !canSend || !replyInput.trim()}
+                        style={{ 
+                          width: '46px', 
+                          height: '46px', 
+                          borderRadius: '14px', 
+                          background: canSend && replyInput.trim() ? '#EF4444' : '#1A1A1A', 
+                          color: 'white', 
+                          border: 'none', 
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          transition: 'all 0.2s',
+                          boxShadow: canSend && replyInput.trim() ? '0 8px 20px rgba(239, 68, 68, 0.3)' : 'none',
+                          gap: '0.5rem'
+                        }}
+                      >
+                        {sending ? <Spinner /> : <SendIcon />}
+                      </button>
                     </div>
                   </div>
-                  <button onClick={() => setReplyTarget(null)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '8px', color: '#8C8C8C', padding: '0.4rem 0.6rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Cancelar respuesta">
-            <CloseIcon style={{ width: '0.75rem', height: '0.75rem' }} />
-          </button>
-                </div>
+                </>
               )}
-              <div style={{ background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '20px', padding: '0.5rem', display: 'flex', alignItems: 'flex-end', gap: '0.5rem', boxShadow: '0 -10px 40px rgba(0,0,0,0.5)' }}>
-                <button 
-                  onClick={() => fileInputRef.current?.click()}
-                  style={{ padding: '0.75rem', color: '#666', background: 'none', border: 'none', cursor: 'pointer' }} 
-                  title="Adjuntar"
-                  disabled={!canSend}
-                >
-                  <PaperclipIcon />
-                </button>
-                <input 
-                  type="file" 
-                  ref={fileInputRef} 
-                  onChange={handleFileSelect} 
-                  style={{ display: 'none' }} 
-                />
-                <textarea 
-                  value={replyInput}
-                  onChange={(e) => setReplyInput(e.target.value)}
-                  onKeyDown={(e) => { if(e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-                  placeholder={canSend ? "Escribe un mensaje..." : "Ventana de 24h cerrada..."}
-                  disabled={!canSend}
-                  style={{ flex: 1, background: 'none', border: 'none', padding: '0.75rem 0', color: 'white', outline: 'none', fontSize: '0.95rem', resize: 'none', maxHeight: '150px' }}
-                />
-                <div style={{ display: 'flex', gap: '0.4rem', padding: '0.25rem' }}>
-                  <button 
-                    onClick={handleGenerateReply}
-                    disabled={generating || !canSend}
-                    style={{ padding: '0.75rem', borderRadius: '14px', background: 'rgba(239, 68, 68, 0.1)', color: '#EF4444', border: 'none', cursor: 'pointer', transition: 'all 0.2s', gap: '0.5rem' }}
-                    title="Asistente IA"
-                  >
-                    {generating ? <Spinner /> : <SparklesIcon />}
-                  </button>
-                  <button 
-                    onClick={handleSend}
-                    disabled={sending || !canSend || !replyInput.trim()}
-                    style={{ 
-                      width: '46px', 
-                      height: '46px', 
-                      borderRadius: '14px', 
-                      background: canSend && replyInput.trim() ? '#EF4444' : '#1A1A1A', 
-                      color: 'white', 
-                      border: 'none', 
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      transition: 'all 0.2s',
-                      boxShadow: canSend && replyInput.trim() ? '0 8px 20px rgba(239, 68, 68, 0.3)' : 'none',
-                      gap: '0.5rem'
-                    }}
-                  >
-                    {sending ? <Spinner /> : <SendIcon />}
-                  </button>
-                </div>
-              </div>
             </footer>
           </>
         ) : (
@@ -2781,10 +2859,12 @@ export default function ChatPage() {
             <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#FBBF24' }}>
-                  Entrenamiento & Auditoría de Reglas (Fidel MCP)
+                  {userRole === 'ORG_ADMIN' ? 'Entrenamiento & Auditoría de Reglas (Fidel MCP)' : 'Reglas de Fidel (Fidel MCP)'}
                 </h3>
                 <p style={{ margin: '0.2rem 0 0', fontSize: '0.75rem', color: '#94A3B8' }}>
-                  Audita las reglas aprendidas en roleplay o practica con Fidel en vivo para corregir sus respuestas.
+                  {userRole === 'ORG_ADMIN'
+                    ? 'Audita las reglas aprendidas en roleplay o practica con Fidel en vivo para corregir sus respuestas.'
+                    : 'Consulta las reglas aprendidas por Fidel y actívalas o desactívalas.'}
                 </p>
               </div>
               <button
@@ -2806,61 +2886,65 @@ export default function ChatPage() {
                   fontSize: '0.75rem',
                   fontWeight: 700,
                   cursor: 'pointer',
-                  border: trainingTab === 'rules' ? '1px solid rgba(245,158,11,0.5)' : '1px solid transparent',
-                  background: trainingTab === 'rules' ? 'rgba(245,158,11,0.18)' : 'transparent',
-                  color: trainingTab === 'rules' ? '#FBBF24' : '#94A3B8',
+                  border: (trainingTab === 'rules' || userRole !== 'ORG_ADMIN') ? '1px solid rgba(245,158,11,0.5)' : '1px solid transparent',
+                  background: (trainingTab === 'rules' || userRole !== 'ORG_ADMIN') ? 'rgba(245,158,11,0.18)' : 'transparent',
+                  color: (trainingTab === 'rules' || userRole !== 'ORG_ADMIN') ? '#FBBF24' : '#94A3B8',
                 }}
               >
                 Reglas Aprendidas ({fidelRules.length})
               </button>
-              <button
-                type="button"
-                onClick={() => setTrainingTab('sandbox')}
-                style={{
-                  padding: '0.45rem 1rem',
-                  borderRadius: '8px',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  border: trainingTab === 'sandbox' ? '1px solid rgba(245,158,11,0.5)' : '1px solid transparent',
-                  background: trainingTab === 'sandbox' ? 'rgba(245,158,11,0.18)' : 'transparent',
-                  color: trainingTab === 'sandbox' ? '#FBBF24' : '#94A3B8',
-                }}
-              >
-                Simulador Roleplay (Sandbox)
-              </button>
+              {userRole === 'ORG_ADMIN' && (
+                <button
+                  type="button"
+                  onClick={() => setTrainingTab('sandbox')}
+                  style={{
+                    padding: '0.45rem 1rem',
+                    borderRadius: '8px',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: trainingTab === 'sandbox' ? '1px solid rgba(245,158,11,0.5)' : '1px solid transparent',
+                    background: trainingTab === 'sandbox' ? 'rgba(245,158,11,0.18)' : 'transparent',
+                    color: trainingTab === 'sandbox' ? '#FBBF24' : '#94A3B8',
+                  }}
+                >
+                  Simulador Roleplay (Sandbox)
+                </button>
+              )}
             </div>
 
-            {trainingTab === 'rules' ? (
+            {(trainingTab === 'rules' || userRole !== 'ORG_ADMIN') ? (
               <div style={{ flex: 1, overflowY: 'auto', padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <select
-                    value={newRuleCategory}
-                    onChange={e => setNewRuleCategory(e.target.value)}
-                    style={{ background: '#1A1D27', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '0.55rem 0.75rem', fontSize: '0.78rem' }}
-                  >
-                    <option value="ESTILO">ESTILO</option>
-                    <option value="COMERCIAL">COMERCIAL</option>
-                    <option value="OBJECIONES">OBJECIONES</option>
-                    <option value="GENERAL">GENERAL</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={newRuleInput}
-                    onChange={e => setNewRuleInput(e.target.value)}
-                    placeholder="Agregar nueva regla directa (ej. Usa máximo 1 emoji en el saludo)..."
-                    style={{ flex: 1, minWidth: '220px', background: '#1A1D27', color: '#F1F5F9', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '0.55rem 0.85rem', fontSize: '0.8rem' }}
-                    onKeyDown={e => { if (e.key === 'Enter') handleAddManualRule(); }}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddManualRule}
-                    disabled={addingRule || !newRuleInput.trim()}
-                    style={{ background: '#F59E0B', color: '#000', fontWeight: 800, border: 'none', borderRadius: '8px', padding: '0.55rem 1rem', fontSize: '0.78rem', cursor: 'pointer' }}
-                  >
-                    {addingRule ? 'Guardando...' : '+ Agregar Regla'}
-                  </button>
-                </div>
+                {userRole === 'ORG_ADMIN' && (
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <select
+                      value={newRuleCategory}
+                      onChange={e => setNewRuleCategory(e.target.value)}
+                      style={{ background: '#1A1D27', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '0.55rem 0.75rem', fontSize: '0.78rem' }}
+                    >
+                      <option value="ESTILO">ESTILO</option>
+                      <option value="COMERCIAL">COMERCIAL</option>
+                      <option value="OBJECIONES">OBJECIONES</option>
+                      <option value="GENERAL">GENERAL</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={newRuleInput}
+                      onChange={e => setNewRuleInput(e.target.value)}
+                      placeholder="Agregar nueva regla directa (ej. Usa máximo 1 emoji en el saludo)..."
+                      style={{ flex: 1, minWidth: '220px', background: '#1A1D27', color: '#F1F5F9', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '0.55rem 0.85rem', fontSize: '0.8rem' }}
+                      onKeyDown={e => { if (e.key === 'Enter') handleAddManualRule(); }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddManualRule}
+                      disabled={addingRule || !newRuleInput.trim()}
+                      style={{ background: '#F59E0B', color: '#000', fontWeight: 800, border: 'none', borderRadius: '8px', padding: '0.55rem 1rem', fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
+                      {addingRule ? 'Guardando...' : '+ Agregar Regla'}
+                    </button>
+                  </div>
+                )}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                   {fidelRules.length === 0 ? (
@@ -2902,38 +2986,55 @@ export default function ChatPage() {
                           )}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleRule(rule.id, !rule.isActive)}
-                            style={{
-                              padding: '0.3rem 0.65rem',
-                              borderRadius: '6px',
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              border: 'none',
-                              background: rule.isActive ? 'rgba(16,185,129,0.2)' : 'rgba(100,116,139,0.2)',
-                              color: rule.isActive ? '#34D399' : '#94A3B8',
-                            }}
-                          >
-                            {rule.isActive ? 'Activa' : 'Pausada'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRule(rule.id)}
-                            style={{
-                              padding: '0.3rem 0.55rem',
-                              borderRadius: '6px',
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              border: 'none',
-                              background: 'rgba(239,68,68,0.15)',
-                              color: '#F87171',
-                            }}
-                          >
-                            Eliminar
-                          </button>
+                          {(userRole === 'ORG_ADMIN' || userRole === 'SALES_LEADER') ? (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleRule(rule.id, !rule.isActive)}
+                              style={{
+                                padding: '0.3rem 0.65rem',
+                                borderRadius: '6px',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                border: 'none',
+                                background: rule.isActive ? 'rgba(16,185,129,0.2)' : 'rgba(100,116,139,0.2)',
+                                color: rule.isActive ? '#34D399' : '#94A3B8',
+                              }}
+                            >
+                              {rule.isActive ? 'Activa' : 'Pausada'}
+                            </button>
+                          ) : (
+                            <span
+                              style={{
+                                padding: '0.3rem 0.65rem',
+                                borderRadius: '6px',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                background: rule.isActive ? 'rgba(16,185,129,0.2)' : 'rgba(100,116,139,0.2)',
+                                color: rule.isActive ? '#34D399' : '#94A3B8',
+                              }}
+                            >
+                              {rule.isActive ? 'Activa' : 'Pausada'}
+                            </span>
+                          )}
+                          {userRole === 'ORG_ADMIN' && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRule(rule.id)}
+                              style={{
+                                padding: '0.3rem 0.55rem',
+                                borderRadius: '6px',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                border: 'none',
+                                background: 'rgba(239,68,68,0.15)',
+                                color: '#F87171',
+                              }}
+                            >
+                              Eliminar
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))
