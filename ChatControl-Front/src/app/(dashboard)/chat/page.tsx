@@ -396,6 +396,7 @@ export default function ChatPage() {
   const [myUserRole, setMyUserRole] = useState<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isLoadingOlderRef = useRef(false);
   const prevScrollHeightRef = useRef(0);
   const sendingRef = useRef(false);
@@ -485,7 +486,25 @@ export default function ChatPage() {
           )
         );
       } else {
-        loadConversations(false);
+        const existsInList = conversationsRef.current.some(c => c.id === payload.conversationId);
+        if (existsInList) {
+          setConversations(prev =>
+            prev
+              .map(c =>
+                c.id === payload.conversationId
+                  ? {
+                      ...c,
+                      unreadCount: payload.message.fromUser ? (c.unreadCount ?? 0) + 1 : (c.unreadCount ?? 0),
+                      lastMessagePreview: payload.message.text || c.lastMessagePreview,
+                      lastMessageAt: payload.message.timestamp,
+                    }
+                  : c
+              )
+              .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
+          );
+        } else {
+          scheduleLoadConversations();
+        }
       }
     });
 
@@ -495,7 +514,7 @@ export default function ChatPage() {
           m.id === p.messageId ? { ...m, text: p.newText, isEdited: true } : m
         ));
       }
-      loadConversations(false);
+      scheduleLoadConversations();
     });
 
     socket.on('message_status', (p: MessageStatusPayload) => {
@@ -504,15 +523,14 @@ export default function ChatPage() {
           m.id === p.messageId ? { ...m, status: p.status } : m
         ));
       }
-      loadConversations(false);
     });
 
     socket.on('conversation_assigned', (p: { conversationId: string; assignedToUserId: string }) => {
-      loadConversations(false);
+      scheduleLoadConversations();
     });
 
     socket.on('conversation_assigned_to_me', (p: { conversationId: string }) => {
-      loadConversations(false);
+      scheduleLoadConversations();
       if (selectedIdRef.current !== p.conversationId) {
         setToastMessage('Nuevo chat asignado');
         setTimeout(() => setToastMessage(''), 5000);
@@ -520,6 +538,10 @@ export default function ChatPage() {
       if (selectedIdRef.current === p.conversationId) {
         markConversationAsRead(p.conversationId).catch(() => {});
       }
+    });
+
+    socket.on('broadcast_completed', () => {
+      scheduleLoadConversations(300);
     });
 
     socket.on('conversation_read', (p: { conversationId: string }) => {
@@ -587,7 +609,10 @@ export default function ChatPage() {
       typingStopTimerRef.current = setTimeout(() => setTypingHint(''), 3000);
     });
 
-    return () => { socket.disconnect(); };
+    return () => {
+      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+      socket.disconnect();
+    };
   }, [mounted]);
 
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -671,6 +696,14 @@ export default function ChatPage() {
     if (e.currentTarget.scrollTop < 80 && nextCursor && !loadingMore && !loadingMessages) {
       loadMoreMessages();
     }
+  }
+
+  function scheduleLoadConversations(delayMs = 500) {
+    if (reloadTimerRef.current) return;
+    reloadTimerRef.current = setTimeout(() => {
+      reloadTimerRef.current = null;
+      loadConversations(false);
+    }, delayMs);
   }
 
   async function loadConversations(showLoading = true) {

@@ -40,6 +40,7 @@ export async function computeAudiencePreview(
   let invalid = 0;
   let blocked = 0;
 
+  const validContactIds: string[] = [];
   for (const contactId of uniqueContactIds) {
     const entry = contacts.find((c) => c.contactId === contactId);
     const phone = entry?.phone || '';
@@ -47,17 +48,37 @@ export async function computeAudiencePreview(
       invalid += 1;
       continue;
     }
+    validContactIds.push(contactId);
+  }
 
-    let conv = await prisma.conversation.findFirst({ where: { contactId } });
-    if (!conv) {
-      conv = await prisma.conversation.create({ data: { contactId } });
+  if (validContactIds.length > 0) {
+    const existingConvs = await prisma.conversation.findMany({
+      where: { contactId: { in: validContactIds } },
+      select: { id: true, contactId: true },
+    });
+    const convByContact = new Map(existingConvs.map((c) => [c.contactId, c.id]));
+    const missingContactIds = validContactIds.filter((id) => !convByContact.has(id));
+    if (missingContactIds.length > 0) {
+      const isGlobalAiActive = await chat.getFidelGlobalAiStatus(organizationId);
+      await prisma.conversation.createMany({
+        data: missingContactIds.map((contactId) => ({ contactId, isAiActive: isGlobalAiActive })),
+      });
+      const createdConvs = await prisma.conversation.findMany({
+        where: { contactId: { in: missingContactIds } },
+        select: { id: true, contactId: true },
+      });
+      for (const c of createdConvs) convByContact.set(c.contactId, c.id);
     }
 
-    const status = windowMap.get(conv.id);
-    if (status && !status.canSend && !status.isSandboxAuthorized) {
-      blocked += 1;
+    for (const contactId of validContactIds) {
+      const convId = convByContact.get(contactId);
+      if (!convId) continue;
+      const status = windowMap.get(convId);
+      if (status && !status.canSend && !status.isSandboxAuthorized) {
+        blocked += 1;
+      }
+      conversationIds.push(convId);
     }
-    conversationIds.push(conv.id);
   }
 
   return {

@@ -352,13 +352,15 @@ export class CrmIntegrationsService implements OnModuleInit {
       select: { contactId: true },
     });
     const contactsWithConversation = new Set(existingConversations.map((c) => c.contactId));
-    const conversationsToCreate = contactIds
-      .filter((contactId) => !contactsWithConversation.has(contactId))
-      .map((contactId) => ({ contactId }));
+    const missingContactIds = contactIds.filter((contactId) => !contactsWithConversation.has(contactId));
 
-    if (conversationsToCreate.length) {
+    if (missingContactIds.length) {
+      const globalSetting = await this.prisma.organizationSetting.findUnique({
+        where: { organizationId_key: { organizationId, key: 'fidel_global_ai_active' } },
+      });
+      const isGlobalAiActive = globalSetting?.value === 'true';
       await this.prisma.conversation.createMany({
-        data: conversationsToCreate,
+        data: missingContactIds.map((contactId) => ({ contactId, isAiActive: isGlobalAiActive })),
       });
     }
 

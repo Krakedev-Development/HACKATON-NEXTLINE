@@ -135,6 +135,7 @@ export class BroadcastListsService {
       include: { contact: true },
     });
 
+    const isGlobalAiActive = await this.chat.getFidelGlobalAiStatus(organizationId);
     const conversationIds: string[] = [];
     for (const link of links) {
       const conv = await this.prisma.conversation.findFirst({
@@ -144,7 +145,7 @@ export class BroadcastListsService {
         conversationIds.push(conv.id);
       } else {
         const created = await this.prisma.conversation.create({
-          data: { contactId: link.contactId },
+          data: { contactId: link.contactId, isAiActive: isGlobalAiActive },
         });
         conversationIds.push(created.id);
       }
@@ -292,13 +293,16 @@ export class BroadcastListsService {
       select: { id: true, contactId: true },
     });
     const conversationByContact = new Map(existingConversations.map((c) => [c.contactId, c.id]));
-    const conversationsToCreate = contactIds
-      .filter((id) => !conversationByContact.has(id))
-      .map((id) => ({ contactId: id }));
-    if (conversationsToCreate.length) {
+    const missingContactIds = contactIds.filter((id) => !conversationByContact.has(id));
+    if (missingContactIds.length) {
+      const isGlobalAiActive = await this.chat.getFidelGlobalAiStatus(organizationId);
+      const conversationsToCreate = missingContactIds.map((id) => ({
+        contactId: id,
+        isAiActive: isGlobalAiActive,
+      }));
       await this.prisma.conversation.createMany({ data: conversationsToCreate });
       const created = await this.prisma.conversation.findMany({
-        where: { contactId: { in: conversationsToCreate.map((c) => c.contactId) } },
+        where: { contactId: { in: missingContactIds } },
         select: { id: true, contactId: true },
       });
       for (const c of created) conversationByContact.set(c.contactId, c.id);

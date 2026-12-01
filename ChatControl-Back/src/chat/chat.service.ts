@@ -687,7 +687,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       replyTo: replyToSnapshot,
       isReply: !!replyToSnapshot,
     };
-    this.chatGateway.emitNewMessage(params.organizationId, params.conversationId, msg);
+    this.chatGateway.emitNewMessage(params.organizationId, params.conversationId, msg, {
+      broadcastSilentOrg: Boolean(params.isBroadcast),
+    });
     await this.ensureCampaignAssignment(params.organizationId, conv.contact.id, params.conversationId);
     return msg;
   }
@@ -1311,7 +1313,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         }
 
         // Consumir Fidel MCP Server (Cerebro Central comercial o Entrenamiento)
-        const mcpResult = await this.fidelMcp.sendTurn({
+        const turnPayload = {
           conversationId,
           message: customerMessage || undefined,
           audioUrl: isAudioMessage ? lastIn.mediaUrl || undefined : undefined,
@@ -1322,7 +1324,18 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
           trainerName: 'Entrenador',
           adContext,
           broadcastContext,
-        });
+        };
+        let mcpResult = await this.fidelMcp.sendTurn(turnPayload);
+
+        // Si en Nextline conv.isAiActive === true (ej. tras un envío masivo o reactivación global)
+        // pero Fidel MCP quedó con un estado anterior HUMAN_ACTIVE, sincronizar a AI_ACTIVE y reintentar.
+        if (!inTraining && mcpResult.ignoredByAi) {
+          this.logger.log(
+            `Sincronizando sesión Fidel MCP a AI_ACTIVE para conv=${conversationId} (isAiActive=true en BD)`,
+          );
+          await this.fidelMcp.setSessionStatus(conversationId, 'AI_ACTIVE');
+          mcpResult = await this.fidelMcp.sendTurn(turnPayload);
+        }
 
         if (isAudioMessage && mcpResult.transcribedText?.trim() && !customerMessage.trim()) {
           try {

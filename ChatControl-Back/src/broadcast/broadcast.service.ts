@@ -440,6 +440,13 @@ export class BroadcastService {
     const errors: Array<{ conversationId: string; error: string }> = [];
 
     const isSandbox = this.config.get<string>('WHATSAPP_SANDBOX', 'true') === 'true';
+    const isGlobalAiActive = await this.chat.getFidelGlobalAiStatus(organizationId);
+    if (isGlobalAiActive && validIds.length > 0) {
+      await this.prisma.conversation.updateMany({
+        where: { id: { in: validIds }, isAiActive: false },
+        data: { isAiActive: true },
+      });
+    }
 
     let circuitOpen = false;
     let lastCircuitCheckAt = 0;
@@ -751,15 +758,20 @@ export class BroadcastService {
         mediaUrl: headerMedia?.mediaUrl,
       },
     });
-    this.gateway.emitNewMessage(organizationId, conversationId, {
-      id: created.id,
+    this.gateway.emitNewMessage(
+      organizationId,
       conversationId,
-      fromUser: false,
-      text: displayText,
-      timestamp: now.getTime(),
-      type: created.type,
-      mediaUrl: created.mediaUrl,
-    });
+      {
+        id: created.id,
+        conversationId,
+        fromUser: false,
+        text: displayText,
+        timestamp: now.getTime(),
+        type: created.type,
+        mediaUrl: created.mediaUrl,
+      },
+      { broadcastSilentOrg: true },
+    );
     return { messageId: created.id };
   }
 
@@ -796,14 +808,19 @@ export class BroadcastService {
         sentByUserId: userId,
       },
     });
-    this.gateway.emitNewMessage(organizationId, conversationId, {
-      id: created.id,
+    this.gateway.emitNewMessage(
+      organizationId,
       conversationId,
-      fromUser: false,
-      text,
-      timestamp: now.getTime(),
-      type: MessageType.TEXT,
-    });
+      {
+        id: created.id,
+        conversationId,
+        fromUser: false,
+        text,
+        timestamp: now.getTime(),
+        type: MessageType.TEXT,
+      },
+      { broadcastSilentOrg: true },
+    );
     return { messageId: created.id };
   }
 

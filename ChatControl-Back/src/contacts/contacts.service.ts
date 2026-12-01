@@ -175,8 +175,12 @@ export class ContactsService {
       where: { contactId: contact.id },
     });
     if (!existing) {
+      const globalSetting = await this.prisma.organizationSetting.findUnique({
+        where: { organizationId_key: { organizationId, key: 'fidel_global_ai_active' } },
+      });
+      const isGlobalAiActive = globalSetting?.value === 'true';
       await this.prisma.conversation.create({
-        data: { contactId: contact.id },
+        data: { contactId: contact.id, isAiActive: isGlobalAiActive },
       });
     }
     return {
