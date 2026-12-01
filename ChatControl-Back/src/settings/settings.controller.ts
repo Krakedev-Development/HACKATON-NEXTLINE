@@ -10,7 +10,7 @@ import { SettingsService, type WhatsappTier } from './settings.service';
 
 @Controller('settings')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class SettingsController {
   constructor(private readonly settings: SettingsService) {}
 

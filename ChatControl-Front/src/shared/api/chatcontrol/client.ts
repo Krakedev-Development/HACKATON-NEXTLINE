@@ -61,7 +61,7 @@ export async function api<T>(
   return data as T;
 }
 
-export type UserRole = 'SUPER_ADMIN' | 'ORG_ADMIN' | 'AGENT';
+export type UserRole = 'SUPER_ADMIN' | 'ORG_ADMIN' | 'SALES_LEADER' | 'AGENT';
 
 export interface MeResponse {
   id: string;
@@ -843,7 +843,7 @@ export async function createOrgUser(body: {
   email: string;
   password: string;
   displayName?: string;
-  role: 'ORG_ADMIN' | 'AGENT';
+  role: 'ORG_ADMIN' | 'SALES_LEADER' | 'AGENT';
 }): Promise<{ id: string; email: string }> {
   return api('/org/users', { method: 'POST', body: JSON.stringify(body) });
 }

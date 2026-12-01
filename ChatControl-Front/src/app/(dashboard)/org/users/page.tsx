@@ -22,7 +22,7 @@ export default function OrgUsersPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState<'AGENT' | 'ORG_ADMIN'>('AGENT');
+  const [role, setRole] = useState<'AGENT' | 'SALES_LEADER' | 'ORG_ADMIN'>('AGENT');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
@@ -109,8 +109,9 @@ export default function OrgUsersPage() {
           placeholder="Nombre para mostrar (opcional)"
           style={{ padding: '0.5rem' }}
         />
-        <select value={role} onChange={(e) => setRole(e.target.value as 'AGENT' | 'ORG_ADMIN')} style={{ padding: '0.5rem' }}>
+        <select value={role} onChange={(e) => setRole(e.target.value as 'AGENT' | 'SALES_LEADER' | 'ORG_ADMIN')} style={{ padding: '0.5rem' }}>
           <option value="AGENT">Agente (solo chat)</option>
+          <option value="SALES_LEADER">Líder de Ventas</option>
           <option value="ORG_ADMIN">Admin de empresa</option>
         </select>
         {err && <p style={{ color: 'crimson' }}>{err}</p>}

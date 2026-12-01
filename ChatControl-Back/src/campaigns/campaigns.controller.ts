@@ -10,7 +10,7 @@ import { CampaignsService } from './campaigns.service';
 
 @Controller('campaigns')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class CampaignsController {
   constructor(private readonly campaignsService: CampaignsService) {}
 

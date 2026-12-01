@@ -13,7 +13,7 @@ import { UpdateTemplateDto } from './dto/update-template.dto';
 
 @Controller('templates')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class TemplatesController {
   constructor(
     private readonly templates: TemplatesService,
@@ -38,7 +38,7 @@ export class TemplatesController {
   }
 
   @Post()
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateTemplateDto) {
     const template = await this.templates.create(user.organizationId!, {
       name: dto.name,
@@ -48,7 +48,7 @@ export class TemplatesController {
   }
 
   @Patch(':id')
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateTemplateDto) {
     const template = await this.templates.update(user.organizationId!, id, {
       name: dto.name,
@@ -58,7 +58,7 @@ export class TemplatesController {
   }
 
   @Delete(':id')
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     await this.templates.remove(user.organizationId!, id);
     return { ok: true };

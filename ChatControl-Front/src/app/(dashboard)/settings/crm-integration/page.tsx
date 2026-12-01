@@ -26,7 +26,7 @@ export default function CrmIntegrationPage() {
     (async () => {
       try {
         const me = await getMe();
-        if (!me.hasCrm) {
+        if (me.role !== 'ORG_ADMIN' || !me.hasCrm) {
           router.replace('/settings');
           return;
         }

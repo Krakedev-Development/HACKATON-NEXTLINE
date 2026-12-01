@@ -11,7 +11,7 @@ import { ImportExcelContactsDto } from './dto/import-excel-contacts.dto';
 
 @Controller('broadcast-lists')
 @UseGuards(JwtAuthGuard, OrgMemberGuard, RolesGuard)
-@Roles(UserRole.ORG_ADMIN, UserRole.AGENT)
+@Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER, UserRole.AGENT)
 export class BroadcastListsController {
   constructor(private readonly service: BroadcastListsService) {}
 

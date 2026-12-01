@@ -118,9 +118,11 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
                 <PersonIcon className="w-10 h-10" />
               </div>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#F2F2F2', margin: '0 0 0.25rem' }}>
-                {me?.role === 'AGENT' 
-                  ? (me?.displayName || 'Agente') 
-                  : (me?.organizationName || 'Organización')
+                {me?.role === 'SALES_LEADER'
+                  ? (me?.displayName || 'Líder de Ventas')
+                  : me?.role === 'AGENT'
+                    ? (me?.displayName || 'Agente')
+                    : (me?.organizationName || 'Organización')
                 }
               </h2>
               <p style={{ fontSize: '0.75rem', color: '#8C8C8C', margin: 0 }}>
@@ -183,18 +185,20 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
                     </Link>
                   </li>
                 )}
-                <li>
-                  <Link
-                    href="/settings/tags"
-                    className={isActive('/settings/tags') ? styles.navItemActive : styles.navItem}
-                  >
-                    <svg width="1.1rem" height="1.1rem" viewBox="0 0 24 24" fill="currentColor" style={{ marginRight: '0.2rem' }}>
-                      <path d="M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z"/>
-                    </svg>
-                    <span className={styles.navLabel}>Etiquetas</span>
-                  </Link>
-                </li>
               </>
+            )}
+            {(me?.role === 'ORG_ADMIN' || me?.role === 'SALES_LEADER') && (
+              <li>
+                <Link
+                  href="/settings/tags"
+                  className={isActive('/settings/tags') ? styles.navItemActive : styles.navItem}
+                >
+                  <svg width="1.1rem" height="1.1rem" viewBox="0 0 24 24" fill="currentColor" style={{ marginRight: '0.2rem' }}>
+                    <path d="M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z"/>
+                  </svg>
+                  <span className={styles.navLabel}>Etiquetas</span>
+                </Link>
+              </li>
             )}
           </ul>
         </nav>
