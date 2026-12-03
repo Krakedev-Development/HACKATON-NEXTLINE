@@ -21,6 +21,7 @@ export interface FidelMcpTurnResult {
   tenantName: string;
   status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED';
   ignoredByAi?: boolean;
+  optedOut?: boolean;
   transcribedText?: string | null;
   replyText: string | null;
   detectedProductKey: 'ia_docencia' | 'aws_pack' | 'krake_mentor' | 'custom_software' | string;
@@ -143,7 +144,7 @@ export class FidelMcpClientService {
 
   async setSessionStatus(
     conversationId: string,
-    status: 'AI_ACTIVE' | 'HUMAN_ACTIVE',
+    status: 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'CLOSED',
   ): Promise<void> {
     const endpoint = `${this.mcpUrl}/chat/sessions/${conversationId}/status`;
     try {
