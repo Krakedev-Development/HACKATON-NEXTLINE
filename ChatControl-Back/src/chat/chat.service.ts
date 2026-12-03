@@ -247,7 +247,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       // TODO: hacer configurables por plantilla las respuestas, estados y acciones.
       // Por ahora solo esta plantilla cambia el interés y la asignación.
       let interestStatus: 'INTERESTED' | 'NOT_INTERESTED' | null = null;
-      if (payload.quickReply && replyToId) {
+      if (this.isOptOutMessage(payload.text)) {
+        interestStatus = 'NOT_INTERESTED';
+      } else if (payload.quickReply && replyToId) {
         const original = await this.prisma.message.findUnique({
           where: { id: replyToId },
           select: { metaTemplateName: true, direction: true },
@@ -1151,6 +1153,30 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private isOptOutMessage(text?: string | null): boolean {
+    const norm = (text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!norm) return false;
+
+    if (
+      /^(stop|unsubscribe|baja|darme de baja|darse de baja|salir|cancelar suscripcion|cancelar mensajes)$/.test(
+        norm,
+      )
+    ) {
+      return true;
+    }
+
+    return /\b(no\s+(deseo|quiero)\s+recibir\s+mas\s+(mensajes\w*|informacion|notificaciones|promociones|publicidad)|no\s+recibir\s+mas\s+(mensajes\w*|informacion|notificaciones|promociones)|ya\s+no\s+(deseo|quiero)\s+(recibir\s+)?mas\s+(mensajes\w*|informacion)|no\s+me\s+(envien|manden|escriban)\s+mas(\s+mensajes\w*|\s+informacion)?|dejen\s+de\s+(escribir\w*|enviar\w*|mandar\w*|molestar\w*)|ya\s+no\s+me\s+(escriban|envien|manden)|dar(me)?\s+de\s+baja|eliminar\s+mi\s+(numero|contacto)|borren\s+mi\s+(numero|contacto))\b/.test(
+      norm,
+    );
+  }
+
   cancelFidelAutoReply(conversationId: string): void {
     const existing = this.fidelDebounceTimers.get(conversationId);
     if (existing) {
@@ -1270,143 +1296,177 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       try {
         const inTraining = await this.isConversationInTrainingMode(conversationId, resolvedOrgId);
 
-        const msgWithRef = ordered.find((m) => (m as any).referral);
-        const adRef = ((conv.adReferral as any) || (msgWithRef as any)?.referral || null) as Record<
-          string,
-          any
-        > | null;
-        const welcomeText =
-          typeof adRef?.welcome_message === 'string'
-            ? adRef.welcome_message
-            : adRef?.welcome_message?.text;
-        const adContext =
-          !inTraining && (adRef || conv.campaign?.name)
-            ? {
-                sourceId: adRef?.source_id || undefined,
-                headline: adRef?.headline || undefined,
-                body: adRef?.body || undefined,
-                welcomeText: welcomeText || undefined,
-                imageUrl: adRef?.image_url || adRef?.thumbnail_url || undefined,
-                campaignName: conv.campaign?.name || undefined,
-              }
-            : undefined;
+        if (!inTraining && this.isOptOutMessage(customerMessage)) {
+          await this.prisma.conversation.update({
+            where: { id: conversationId },
+            data: { isAiActive: false },
+          });
+          await this.prisma.contact.updateMany({
+            where: { id: conv.contactId },
+            data: { interestStatus: 'NOT_INTERESTED', interestRespondedAt: new Date() },
+          });
+          void this.fidelMcp.setSessionStatus(conversationId, 'CLOSED');
+          this.chatGateway.server?.to(`org:${resolvedOrgId}`)?.emit('conversation_ai_status_updated', {
+            conversationId,
+            isAiActive: false,
+          });
+          replyText =
+            'Entendido, hemos registrado tu solicitud y ya no recibirás más mensajes por este medio. ¡Que tengas un excelente día!';
+        } else {
+          const msgWithRef = ordered.find((m) => (m as any).referral);
+          const adRef = ((conv.adReferral as any) || (msgWithRef as any)?.referral || null) as Record<
+            string,
+            any
+          > | null;
+          const welcomeText =
+            typeof adRef?.welcome_message === 'string'
+              ? adRef.welcome_message
+              : adRef?.welcome_message?.text;
+          const adContext =
+            !inTraining && (adRef || conv.campaign?.name)
+              ? {
+                  sourceId: adRef?.source_id || undefined,
+                  headline: adRef?.headline || undefined,
+                  body: adRef?.body || undefined,
+                  welcomeText: welcomeText || undefined,
+                  imageUrl: adRef?.image_url || adRef?.thumbnail_url || undefined,
+                  campaignName: conv.campaign?.name || undefined,
+                }
+              : undefined;
 
-        let broadcastContext: string | undefined;
-        if (!inTraining) {
-          const prevOut = [...ordered.slice(0, lastInIndex)]
-            .reverse()
-            .find((m) => m.direction === MessageDirection.OUT);
-          if (prevOut && prevOut.fromAi !== true) {
-            const broadcastEntry = await this.prisma.broadcastLog.findUnique({
-              where: { messageId: prevOut.id },
-              select: { id: true, title: true },
-            });
-            if (prevOut.metaTemplateName || broadcastEntry) {
-              const titlePrefix = broadcastEntry?.title
-                ? `[Campaña masiva: ${broadcastEntry.title}] `
-                : prevOut.metaTemplateName
-                  ? `[Plantilla masiva: ${prevOut.metaTemplateName}] `
-                  : '[Envío masivo] ';
-              broadcastContext = `${titlePrefix}${prevOut.body}`.trim();
+          let broadcastContext: string | undefined;
+          if (!inTraining) {
+            const prevOut = [...ordered.slice(0, lastInIndex)]
+              .reverse()
+              .find((m) => m.direction === MessageDirection.OUT);
+            if (prevOut && prevOut.fromAi !== true) {
+              const broadcastEntry = await this.prisma.broadcastLog.findUnique({
+                where: { messageId: prevOut.id },
+                select: { id: true, title: true },
+              });
+              if (prevOut.metaTemplateName || broadcastEntry) {
+                const titlePrefix = broadcastEntry?.title
+                  ? `[Campaña masiva: ${broadcastEntry.title}] `
+                  : prevOut.metaTemplateName
+                    ? `[Plantilla masiva: ${prevOut.metaTemplateName}] `
+                    : '[Envío masivo] ';
+                broadcastContext = `${titlePrefix}${prevOut.body}`.trim();
+              }
             }
           }
-        }
 
-        // Consumir Fidel MCP Server (Cerebro Central comercial o Entrenamiento)
-        const turnPayload = {
-          conversationId,
-          message: customerMessage || undefined,
-          audioUrl: isAudioMessage ? lastIn.mediaUrl || undefined : undefined,
-          audioMimeType: isAudioMessage
-            ? (lastIn as any).mimeType || undefined
-            : undefined,
-          trainingMode: inTraining,
-          trainerName: 'Entrenador',
-          adContext,
-          broadcastContext,
-        };
-        let mcpResult = await this.fidelMcp.sendTurn(turnPayload);
-
-        // Si en Nextline conv.isAiActive === true (ej. tras un envío masivo o reactivación global)
-        // pero Fidel MCP quedó con un estado anterior HUMAN_ACTIVE, sincronizar a AI_ACTIVE y reintentar.
-        if (!inTraining && mcpResult.ignoredByAi) {
-          this.logger.log(
-            `Sincronizando sesión Fidel MCP a AI_ACTIVE para conv=${conversationId} (isAiActive=true en BD)`,
-          );
-          await this.fidelMcp.setSessionStatus(conversationId, 'AI_ACTIVE');
-          mcpResult = await this.fidelMcp.sendTurn(turnPayload);
-        }
-
-        if (isAudioMessage && mcpResult.transcribedText?.trim() && !customerMessage.trim()) {
-          try {
-            await this.prisma.message.update({
-              where: { id: lastIn.id },
-              data: { body: mcpResult.transcribedText.trim() },
-            });
-          } catch {
-            // No bloquear respuesta de Fidel si falla guardar la transcripción en UI
-          }
-        }
-
-        if (mcpResult.ignoredByAi || !mcpResult.replyText) {
-          this.logger.log(`Fidel MCP está en Modo Espejo (HUMAN_ACTIVE) para conv=${conversationId}`);
-          if (mcpResult.ignoredByAi) {
-            markAsReplied();
-          } else {
-            registerFailure();
-          }
-          return null;
-        }
-
-        replyText = mcpResult.replyText.trim();
-
-        if (mcpResult.learnedRule) {
-          this.chatGateway.server?.to(`org:${resolvedOrgId}`)?.emit('fidel_rule_learned', {
+          // Consumir Fidel MCP Server (Cerebro Central comercial o Entrenamiento)
+          const turnPayload = {
             conversationId,
-            rule: mcpResult.learnedRule,
-          });
-        }
+            message: customerMessage || undefined,
+            audioUrl: isAudioMessage ? lastIn.mediaUrl || undefined : undefined,
+            audioMimeType: isAudioMessage
+              ? (lastIn as any).mimeType || undefined
+              : undefined,
+            trainingMode: inTraining,
+            trainerName: 'Entrenador',
+            adContext,
+            broadcastContext,
+          };
+          let mcpResult = await this.fidelMcp.sendTurn(turnPayload);
 
-        const shouldAutoAssign =
-          !inTraining &&
-          !conv.assignedToUserId &&
-          (mcpResult.handoffRequested === true ||
-            mcpResult.intentLevel === 'ALTO' ||
-            mcpResult.handoffCategory === 'SUPPORT_OR_FRICTION');
-
-        if (shouldAutoAssign) {
-          try {
-            await this.leadAssignment.assignByFidelRouting(conversationId, resolvedOrgId, {
-              detectedProductKey: mcpResult.detectedProductKey,
-              handoffCategory: mcpResult.handoffCategory,
-            });
-          } catch (assignErr: any) {
-            this.logger.warn(
-              `No se pudo auto-asignar conversación ${conversationId}: ${assignErr?.message || assignErr}`,
+          // Si en Nextline conv.isAiActive === true (ej. tras un envío masivo o reactivación global)
+          // pero Fidel MCP quedó con un estado anterior HUMAN_ACTIVE (no CLOSED), sincronizar a AI_ACTIVE y reintentar.
+          if (!inTraining && mcpResult.ignoredByAi && mcpResult.status !== 'CLOSED') {
+            this.logger.log(
+              `Sincronizando sesión Fidel MCP a AI_ACTIVE para conv=${conversationId} (isAiActive=true en BD)`,
             );
+            await this.fidelMcp.setSessionStatus(conversationId, 'AI_ACTIVE');
+            mcpResult = await this.fidelMcp.sendTurn(turnPayload);
           }
+
+          if (isAudioMessage && mcpResult.transcribedText?.trim() && !customerMessage.trim()) {
+            try {
+              await this.prisma.message.update({
+                where: { id: lastIn.id },
+                data: { body: mcpResult.transcribedText.trim() },
+              });
+            } catch {
+              // No bloquear respuesta de Fidel si falla guardar la transcripción en UI
+            }
+          }
+
+          if (!inTraining && (mcpResult.optedOut === true || mcpResult.status === 'CLOSED')) {
+            await this.prisma.conversation.update({
+              where: { id: conversationId },
+              data: { isAiActive: false },
+            });
+            await this.prisma.contact.updateMany({
+              where: { id: conv.contactId },
+              data: { interestStatus: 'NOT_INTERESTED', interestRespondedAt: new Date() },
+            });
+            this.chatGateway.server?.to(`org:${resolvedOrgId}`)?.emit('conversation_ai_status_updated', {
+              conversationId,
+              isAiActive: false,
+            });
+          }
+
+          if (mcpResult.ignoredByAi || !mcpResult.replyText) {
+            this.logger.log(`Fidel MCP omitió respuesta (${mcpResult.status}) para conv=${conversationId}`);
+            if (mcpResult.ignoredByAi) {
+              markAsReplied();
+            } else {
+              registerFailure();
+            }
+            return null;
+          }
+
+          replyText = mcpResult.replyText.trim();
+
+          if (mcpResult.learnedRule) {
+            this.chatGateway.server?.to(`org:${resolvedOrgId}`)?.emit('fidel_rule_learned', {
+              conversationId,
+              rule: mcpResult.learnedRule,
+            });
+          }
+
+          const shouldAutoAssign =
+            !inTraining &&
+            !conv.assignedToUserId &&
+            mcpResult.status !== 'CLOSED' &&
+            (mcpResult.handoffRequested === true ||
+              mcpResult.intentLevel === 'ALTO' ||
+              mcpResult.handoffCategory === 'SUPPORT_OR_FRICTION');
+
+          if (shouldAutoAssign) {
+            try {
+              await this.leadAssignment.assignByFidelRouting(conversationId, resolvedOrgId, {
+                detectedProductKey: mcpResult.detectedProductKey,
+                handoffCategory: mcpResult.handoffCategory,
+              });
+            } catch (assignErr: any) {
+              this.logger.warn(
+                `No se pudo auto-asignar conversación ${conversationId}: ${assignErr?.message || assignErr}`,
+              );
+            }
+          }
+
+          // Guardar en caché el resultado enriquecido del turno comercial
+          const intelPayload = {
+            conversationId,
+            sessionId: conversationId,
+            intentLevel: mcpResult.intentLevel,
+            intentJustification: mcpResult.intentJustification,
+            detectedProductKey: mcpResult.detectedProductKey,
+            activeProductKey: mcpResult.detectedProductKey,
+            extractedFields: mcpResult.extractedFields,
+            mcpExecutions: mcpResult.mcpExecutions,
+            nextAction: mcpResult.nextAction,
+            incrementalSummary: mcpResult.incrementalSummary,
+            status: mcpResult.status,
+            timestamp: Date.now(),
+          };
+          this.conversationIntelCache.set(conversationId, intelPayload);
+
+          // Emitir inteligencia comercial del turno vía WebSocket para la Ficha MCP en ChatControl-Front
+          this.chatGateway.server?.to(`org:${resolvedOrgId}`)?.emit('fidel_mcp_intel', intelPayload);
+          this.chatGateway.server?.to(`conversation:${conversationId}`)?.emit('fidel_mcp_intel', intelPayload);
         }
-
-        // Guardar en caché el resultado enriquecido del turno comercial
-        const intelPayload = {
-          conversationId,
-          sessionId: conversationId,
-          intentLevel: mcpResult.intentLevel,
-          intentJustification: mcpResult.intentJustification,
-          detectedProductKey: mcpResult.detectedProductKey,
-          activeProductKey: mcpResult.detectedProductKey,
-          extractedFields: mcpResult.extractedFields,
-          mcpExecutions: mcpResult.mcpExecutions,
-          nextAction: mcpResult.nextAction,
-          incrementalSummary: mcpResult.incrementalSummary,
-          status: mcpResult.status,
-          timestamp: Date.now(),
-        };
-        this.conversationIntelCache.set(conversationId, intelPayload);
-
-        // Emitir inteligencia comercial del turno vía WebSocket para la Ficha MCP en ChatControl-Front
-        this.chatGateway.server?.to(`org:${resolvedOrgId}`)?.emit('fidel_mcp_intel', intelPayload);
-        this.chatGateway.server?.to(`conversation:${conversationId}`)?.emit('fidel_mcp_intel', intelPayload);
       } catch (err: any) {
         this.logger.error(`Error consultando a Fidel MCP para conv=${conversationId}:`, err);
         try {

@@ -358,10 +358,15 @@ export class BroadcastService {
     }
 
     const contacts = await this.getAllContacts(organizationId);
-    const idSet = new Set(contacts.map((c) => c.id));
+    const optedOutContactIds = await this.getInterestContactIdSet(organizationId, 'NOT_INTERESTED');
+    const idSet = new Set(
+      contacts.filter((c) => !optedOutContactIds?.has(c.contactId)).map((c) => c.id),
+    );
     const validIds = conversationIds.filter((id) => idSet.has(id));
     if (validIds.length === 0) {
-      throw new BadRequestException('Ningún contacto válido seleccionado');
+      throw new BadRequestException(
+        'Ningún contacto válido seleccionado o los contactos seleccionados solicitaron no recibir más mensajes',
+      );
     }
 
     const contactMap = new Map(contacts.map((c) => [c.id, c]));
