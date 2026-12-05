@@ -2,6 +2,7 @@
   "name": "chatcontrol-back",
   "version": "1.0.0",
   "description": "Backend NestJS - Sistema de chat profesional con WhatsApp e IA",
+  "packageManager": "pnpm@12.23.0",
   "prisma": {
     "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"
   },

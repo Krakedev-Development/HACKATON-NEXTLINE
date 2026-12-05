@@ -25,6 +25,9 @@ services:
 
   api:
     build: ./api
+    # Nombre de imagen fijo: el script de despliegue lo usa para etiquetar la
+    # version anterior (chatcontrol-api:back-<sha>) y para la limpieza acotada.
+    image: chatcontrol-api:latest
     container_name: chatcontrol-backend
     restart: unless-stopped
     env_file:
@@ -41,21 +44,25 @@ services:
       - "127.0.0.1:4003:3001"
     networks: [internal]
     healthcheck:
+      # Coincide con el healthcheck del script de despliegue: no hay /health,
+      # asi que una ruta autenticada debe responder 401 si la API esta sana.
       test:
-        - CMD
-        - node
-        - -e
-        - "const s=require('net').connect(3001,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));"
+        - CMD-SHELL
+        - "node -e \"fetch('http://127.0.0.1:3001/api/auth/me').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))\""
       interval: 30s
       timeout: 5s
-      retries: 3
-      start_period: 40s
+      retries: 5
+      # Margen para "prisma migrate deploy" del entrypoint en el primer arranque.
+      start_period: 60s
 
   web:
     build:
       context: ./web
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Falta NEXT_PUBLIC_API_URL}
+    # Nombre de imagen fijo: el script de despliegue lo usa para etiquetar la
+    # version anterior (chatcontrol-web:back-<sha>) y para la limpieza acotada.
+    image: chatcontrol-web:latest
     container_name: chatcontrol-front
     restart: unless-stopped
     env_file:

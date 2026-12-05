@@ -1,5 +1,11 @@
 name: deploy-chatcontrol
 
+# Despliegue del stack ChatControl (db + api + web) en la VPS.
+# Un unico workflow en la raiz del repo: GitHub solo ejecuta workflows del repo
+# que recibe el push, y aqui back y front viven en subcarpetas del mismo repo.
+# Flujo: actionlint -> detectar cambios -> verificar -> empaquetar -> SCP
+#        -> flock -> script remoto -> build -> healthcheck -> rollback o confirmacion.
+
 on:
   push:
     branches: [main]
@@ -21,16 +27,31 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  VPS_STACK_NAME: ${{ secrets.VPS_STACK_NAME || 'chatcontrol' }}
+  VPS_STACK_DIR: ${{ secrets.VPS_STACK_DIR || '/srv/docker/chatcontrol' }}
+  # Seed automatico de la primera vez (solo si la tabla User esta vacia).
+  SEED_IF_EMPTY: ${{ vars.SEED_IF_EMPTY || '1' }}
+  DEPLOY_PRUNE_BUILD_CACHE: ${{ vars.DEPLOY_PRUNE_BUILD_CACHE || '1' }}
+  DEPLOY_BUILD_CACHE_MAX_AGE: ${{ vars.DEPLOY_BUILD_CACHE_MAX_AGE || '168h' }}
+
 jobs:
   detectar-cambios:
-    name: Detectar cambios
+    name: Validar y detectar cambios
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       backend: ${{ steps.filtro.outputs.backend }}
       frontend: ${{ steps.filtro.outputs.frontend }}
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
+
+      # Valida sintaxis y expresiones de los workflows.
+      - name: Validar workflows (actionlint)
+        uses: docker://rhysd/actionlint:1.7.7
+        with:
+          args: -color -shellcheck=
 
       - id: filtro
         uses: dorny/paths-filter@v3
@@ -47,16 +68,18 @@ jobs:
 
   verificar-back:
     name: Verificar backend
-    if: github.event_name == 'workflow_dispatch' || needs.detectar-cambios.outputs.backend == 'true'
     needs: detectar-cambios
+    if: github.event_name == 'workflow_dispatch' || needs.detectar-cambios.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Instalar pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 12.23.0
+          # Sin version: lee packageManager (pnpm@12.23.0) de package.json.
+          run_install: false
 
       - uses: actions/setup-node@v4
         with:
@@ -68,22 +91,25 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: ChatControl-Back
 
+      # No se ejecuta "lint": usa eslint --fix y no hay linea base verificada.
       - name: Compilar backend
         run: pnpm run build
         working-directory: ChatControl-Back
 
   verificar-front:
     name: Verificar frontend
-    if: github.event_name == 'workflow_dispatch' || needs.detectar-cambios.outputs.frontend == 'true'
     needs: detectar-cambios
+    if: github.event_name == 'workflow_dispatch' || needs.detectar-cambios.outputs.frontend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Instalar pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 12.23.0
+          # Sin version: lee packageManager (pnpm@12.23.0) de package.json.
+          run_install: false
 
       - uses: actions/setup-node@v4
         with:
@@ -95,6 +121,8 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: ChatControl-Front
 
+      # "next lint" no se ejecuta hasta comprobar que la linea base esta en 0
+      # y que no abre un prompt interactivo en CI.
       - name: Compilar frontend
         run: pnpm run build
         working-directory: ChatControl-Front
@@ -105,6 +133,7 @@ jobs:
     if: needs.verificar-back.result == 'success'
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -112,17 +141,21 @@ jobs:
         working-directory: ChatControl-Back
         run: |
           set -euo pipefail
-          rm -rf .deploy-artifacts
-          mkdir -p .deploy-artifacts
+          # Fuera del arbol que tar esta leyendo: si el tarball se crea dentro,
+          # tar se lee a si mismo mientras crece y falla ("file changed as we
+          # read it"). El script remoto extrae en /srv/docker/chatcontrol/api.
           tar --exclude-vcs \
-            --exclude=.deploy-artifacts \
             --exclude=node_modules \
             --exclude=dist \
+            --exclude=coverage \
+            --exclude=deploy \
+            --exclude=docs \
+            --exclude='*.md' \
             --exclude='.env' \
             --exclude='.env.*' \
             --exclude='*.log' \
-            -czf .deploy-artifacts/release.tgz .
-          mv .deploy-artifacts/release.tgz "${GITHUB_WORKSPACE}/chatcontrol-back.tgz"
+            -czf "${RUNNER_TEMP}/chatcontrol-back.tgz" .
+          ls -lh "${RUNNER_TEMP}/chatcontrol-back.tgz"
 
       - name: Preparar acceso SSH
         env:
@@ -137,33 +170,55 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Subir backend y Compose
+      - name: Subir backend, script y compose
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
-          scp -i ~/.ssh/id_deploy chatcontrol-back.tgz "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-back.tgz"
-          scp -i ~/.ssh/id_deploy ChatControl-Back/deploy/vps-deploy.sh "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-back-deploy.sh"
-          scp -i ~/.ssh/id_deploy stack_compose.yml "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-compose.yml"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            "${RUNNER_TEMP}/chatcontrol-back.tgz" "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-back.tgz"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            ChatControl-Back/deploy/vps-deploy.sh "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-back-deploy.sh"
+          # El compose es la fuente de la topologia del stack completo.
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            stack_compose.yml "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-compose.yml"
 
       - name: Ejecutar despliegue backend
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          RELEASE_ID: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/id_deploy "$VPS_USER@$VPS_HOST" \
-            "install -d -m 750 /srv/docker/chatcontrol && install -m 640 /tmp/chatcontrol-compose.yml /srv/docker/chatcontrol/compose.yml && docker volume create chatcontrol_postgres_data >/dev/null && chmod +x /tmp/chatcontrol-back-deploy.sh && VPS_STACK_NAME=chatcontrol SEED_IF_EMPTY=1 bash /tmp/chatcontrol-back-deploy.sh /tmp/chatcontrol-back.tgz '${GITHUB_SHA}'"
+          # install -d antes del flock: el fichero de lock vive en el stack y
+          # en el primer despliegue el directorio todavia no existe.
+          # El lock serializa back y front sobre el mismo stack.
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "install -d -m 750 \"$VPS_STACK_DIR\" && exec flock -w 900 \"$VPS_STACK_DIR/.deploy.lock\" bash -s" <<REMOTE
+          set -eu
+          install -m 640 /tmp/chatcontrol-compose.yml "$VPS_STACK_DIR/compose.yml"
+          # El volumen del compose es external: true; se crea si no existe.
+          docker volume create chatcontrol_postgres_data >/dev/null
+          chmod 755 /tmp/chatcontrol-back-deploy.sh
+          env VPS_STACK_NAME="$VPS_STACK_NAME" VPS_STACK_DIR="$VPS_STACK_DIR" \
+            SEED_IF_EMPTY="$SEED_IF_EMPTY" \
+            DEPLOY_PRUNE_BUILD_CACHE="$DEPLOY_PRUNE_BUILD_CACHE" \
+            DEPLOY_BUILD_CACHE_MAX_AGE="$DEPLOY_BUILD_CACHE_MAX_AGE" \
+            bash /tmp/chatcontrol-back-deploy.sh /tmp/chatcontrol-back.tgz "$RELEASE_ID"
+          rm -f /tmp/chatcontrol-compose.yml
+          REMOTE
 
   desplegar-front:
     name: Desplegar frontend
     needs: [verificar-front, desplegar-back]
     if: >-
       always() && needs.verificar-front.result == 'success' &&
+      (needs.verificar-back.result == 'success' || needs.verificar-back.result == 'skipped') &&
       (needs.desplegar-back.result == 'success' || needs.desplegar-back.result == 'skipped')
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -171,19 +226,26 @@ jobs:
         working-directory: ChatControl-Front
         run: |
           set -euo pipefail
-          rm -rf .deploy-artifacts
-          mkdir -p .deploy-artifacts
+          # Fuera del arbol que tar esta leyendo. El script remoto extrae en
+          # /srv/docker/chatcontrol/web.
           tar --exclude-vcs \
-            --exclude=.deploy-artifacts \
             --exclude=node_modules \
             --exclude=.next \
+            --exclude=out \
+            --exclude=dist \
+            --exclude=coverage \
             --exclude=deploy \
             --exclude=docs \
+            --exclude='*.md' \
             --exclude='.env' \
             --exclude='.env.*' \
             --exclude='*.log' \
-            -czf .deploy-artifacts/release.tgz .
-          mv .deploy-artifacts/release.tgz "${GITHUB_WORKSPACE}/chatcontrol-front.tgz"
+            --exclude=tsconfig.tsbuildinfo \
+            --exclude=.agents \
+            --exclude=.kiro \
+            --exclude=skills-lock.json \
+            -czf "${RUNNER_TEMP}/chatcontrol-front.tgz" .
+          ls -lh "${RUNNER_TEMP}/chatcontrol-front.tgz"
 
       - name: Preparar acceso SSH
         env:
@@ -198,22 +260,40 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Subir frontend y Compose
+      - name: Subir frontend y compose
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
-          scp -i ~/.ssh/id_deploy chatcontrol-front.tgz "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-front.tgz"
-          scp -i ~/.ssh/id_deploy ChatControl-Front/deploy/vps-deploy-web.sh "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-front-deploy.sh"
-          scp -i ~/.ssh/id_deploy stack_compose.yml "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-compose.yml"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            "${RUNNER_TEMP}/chatcontrol-front.tgz" "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-front.tgz"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            ChatControl-Front/deploy/vps-deploy-web.sh "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-front-deploy.sh"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            stack_compose.yml "$VPS_USER@$VPS_HOST:/tmp/chatcontrol-compose.yml"
 
       - name: Ejecutar despliegue frontend
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          RELEASE_ID: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/id_deploy "$VPS_USER@$VPS_HOST" \
-            "install -d -m 750 /srv/docker/chatcontrol && install -m 640 /tmp/chatcontrol-compose.yml /srv/docker/chatcontrol/compose.yml && chmod +x /tmp/chatcontrol-front-deploy.sh && VPS_STACK_NAME=chatcontrol bash /tmp/chatcontrol-front-deploy.sh /tmp/chatcontrol-front.tgz '${GITHUB_SHA}'"
-
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "install -d -m 750 \"$VPS_STACK_DIR\" && exec flock -w 900 \"$VPS_STACK_DIR/.deploy.lock\" bash -s" <<REMOTE
+          set -eu
+          # Si el compose aun no existe, el despliegue del backend no se ha
+          # ejecutado nunca; sin el, el stack no se puede levantar.
+          if [ ! -f "$VPS_STACK_DIR/compose.yml" ]; then
+            echo "Falta $VPS_STACK_DIR/compose.yml: ejecuta antes el despliegue del backend" >&2
+            exit 3
+          fi
+          install -m 640 /tmp/chatcontrol-compose.yml "$VPS_STACK_DIR/compose.yml"
+          chmod 755 /tmp/chatcontrol-front-deploy.sh
+          env VPS_STACK_NAME="$VPS_STACK_NAME" VPS_STACK_DIR="$VPS_STACK_DIR" \
+            DEPLOY_PRUNE_BUILD_CACHE="$DEPLOY_PRUNE_BUILD_CACHE" \
+            DEPLOY_BUILD_CACHE_MAX_AGE="$DEPLOY_BUILD_CACHE_MAX_AGE" \
+            bash /tmp/chatcontrol-front-deploy.sh /tmp/chatcontrol-front.tgz "$RELEASE_ID"
+          rm -f /tmp/chatcontrol-compose.yml
+          REMOTE

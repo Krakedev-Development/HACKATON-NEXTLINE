@@ -4,7 +4,11 @@
 # ---------- Dependencias ----------
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
-RUN npm install -g pnpm@12.23.0
+# corepack habilita pnpm a partir de "packageManager" en package.json
+# (pnpm@12.23.0): una sola fuente de verdad, sin version duplicada aqui.
+# La descarga de pnpm no debe pedir confirmacion en un build no interactivo.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
