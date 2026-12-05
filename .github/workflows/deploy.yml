@@ -79,6 +79,8 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           # Sin version: lee packageManager (pnpm@12.23.0) de package.json.
+          # El repo no tiene package.json en la raiz: se indica el del backend.
+          package_json_file: ChatControl-Back/package.json
           run_install: false
 
       - uses: actions/setup-node@v4
@@ -109,6 +111,8 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           # Sin version: lee packageManager (pnpm@12.23.0) de package.json.
+          # El repo no tiene package.json en la raiz: se indica el del frontend.
+          package_json_file: ChatControl-Front/package.json
           run_install: false
 
       - uses: actions/setup-node@v4
