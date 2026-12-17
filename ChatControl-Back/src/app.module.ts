@@ -4,6 +4,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { CommonModule } from './common/common.module';
 import { AuthModule } from './auth/auth.module';
 import { WhatsAppModule } from './whatsapp/whatsapp.module';
+import { TikTokModule } from './tiktok/tiktok.module';
 import { ChatModule } from './chat/chat.module';
 import { AiModule } from './ai/ai.module';
 import { BroadcastModule } from './broadcast/broadcast.module';
@@ -27,6 +28,7 @@ import { TagsModule } from './tags/tags.module';
     PrismaModule,
     AuthModule,
     WhatsAppModule,
+    TikTokModule,
     ChatModule,
     AiModule,
     BroadcastModule,
