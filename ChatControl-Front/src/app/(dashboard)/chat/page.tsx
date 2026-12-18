@@ -923,6 +923,14 @@ export default function ChatPage() {
 
   const filteredUsers = orgUsers
     .filter(u => {
+      if (userRole === 'SALES_LEADER') {
+        const isSalesLeader = u.role === 'SALES_LEADER';
+        const isSelf =
+          (currentUserId != null && u.id === currentUserId) ||
+          (currentUserEmail != null &&
+            u.email.toLowerCase() === currentUserEmail.toLowerCase());
+        if (isSalesLeader || isSelf) return false;
+      }
       const q = assignSearch.toLowerCase();
       return (u.displayName?.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
     })
