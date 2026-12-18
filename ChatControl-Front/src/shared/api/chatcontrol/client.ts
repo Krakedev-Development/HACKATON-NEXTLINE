@@ -137,6 +137,8 @@ export interface Conversation {
   tag?: string | null;
   tagId?: string | null;
   contactId?: string;
+  channel?: 'WHATSAPP' | 'TIKTOK';
+  externalHandle?: string | null;
   /** Solo pruebas: número autorizado en Meta (sandbox). Si false, no se puede enviar en modo sandbox. */
   isSandboxAuthorized?: boolean;
   lastUserMessageAt: number | null;
@@ -814,6 +816,10 @@ export interface IntegrationStatus {
   hasGeminiKey: boolean;
   whatsappPhoneNumberId: string | null;
   hasWhatsappBusinessAccountId: boolean;
+  hasTiktokCredentials: boolean;
+  hasTiktokAuth: boolean;
+  tiktokBusinessId: string | null;
+  tiktokHandle: string | null;
 }
 
 export async function getIntegrationStatus(): Promise<IntegrationStatus> {
@@ -825,11 +831,28 @@ export async function updateIntegrations(body: {
   whatsappPhoneNumberId?: string;
   whatsappBusinessAccountId?: string;
   geminiApiKey?: string;
+  tiktokClientKey?: string;
+  tiktokClientSecret?: string;
+  tiktokBusinessId?: string;
+  tiktokHandle?: string;
+  tiktokAccessToken?: string;
 }): Promise<IntegrationStatus> {
   return api<IntegrationStatus>('/org/integrations', {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
+}
+
+export async function getTiktokOAuthUrl(): Promise<{ url: string }> {
+  return api<{ url: string }>('/tiktok/oauth/url');
+}
+
+export function getTiktokWebhookUrl(): string {
+  const clean = BASE.replace(/\/+$/, '');
+  if (clean.includes('localhost') || clean.includes('127.0.0.1')) {
+    return 'https://hackaton-nextline.onrender.com/api/tiktok/webhook';
+  }
+  return clean.endsWith('/api') ? `${clean}/tiktok/webhook` : `${clean}/api/tiktok/webhook`;
 }
 
 export async function getOrgUsers(params?: { assignable?: boolean }): Promise<

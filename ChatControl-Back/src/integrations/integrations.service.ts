@@ -9,6 +9,10 @@ export interface IntegrationStatusDto {
   hasGeminiKey: boolean;
   whatsappPhoneNumberId: string | null;
   hasWhatsappBusinessAccountId: boolean;
+  hasTiktokCredentials: boolean;
+  hasTiktokAuth: boolean;
+  tiktokBusinessId: string | null;
+  tiktokHandle: string | null;
 }
 
 export interface UpdateIntegrationsDto {
@@ -16,6 +20,12 @@ export interface UpdateIntegrationsDto {
   whatsappPhoneNumberId?: string;
   whatsappBusinessAccountId?: string;
   geminiApiKey?: string;
+  tiktokClientKey?: string;
+  tiktokClientSecret?: string;
+  tiktokBusinessId?: string;
+  tiktokHandle?: string;
+  tiktokAccessToken?: string;
+  tiktokRefreshToken?: string;
 }
 
 export interface LeadAssignmentAgentsDto {
@@ -41,6 +51,18 @@ export class IntegrationsService {
       hasGeminiKey: !!(c?.geminiApiKeyEnc && c.geminiApiKeyEnc.length > 0),
       whatsappPhoneNumberId: org.whatsappPhoneNumberId,
       hasWhatsappBusinessAccountId: !!(c?.whatsappBusinessAccountIdEnc && c.whatsappBusinessAccountIdEnc.length > 0),
+      hasTiktokCredentials: !!(
+        c?.tiktokClientKeyEnc &&
+        c.tiktokClientKeyEnc.length > 0 &&
+        c?.tiktokClientSecretEnc &&
+        c.tiktokClientSecretEnc.length > 0
+      ),
+      hasTiktokAuth: !!(
+        (c?.tiktokAccessTokenEnc && c.tiktokAccessTokenEnc.length > 0) ||
+        (c?.tiktokRefreshTokenEnc && c.tiktokRefreshTokenEnc.length > 0)
+      ),
+      tiktokBusinessId: org.tiktokBusinessId ?? null,
+      tiktokHandle: org.tiktokHandle ?? null,
     };
   }
 
@@ -48,9 +70,19 @@ export class IntegrationsService {
     const org = await this.prisma.organization.findUnique({ where: { id: organizationId } });
     if (!org) throw new NotFoundException('Empresa no encontrada');
 
-    const dataOrg: { whatsappPhoneNumberId?: string | null } = {};
+    const dataOrg: {
+      whatsappPhoneNumberId?: string | null;
+      tiktokBusinessId?: string | null;
+      tiktokHandle?: string | null;
+    } = {};
     if (dto.whatsappPhoneNumberId !== undefined) {
       dataOrg.whatsappPhoneNumberId = dto.whatsappPhoneNumberId.trim() || null;
+    }
+    if (dto.tiktokBusinessId !== undefined) {
+      dataOrg.tiktokBusinessId = dto.tiktokBusinessId.trim() || null;
+    }
+    if (dto.tiktokHandle !== undefined) {
+      dataOrg.tiktokHandle = dto.tiktokHandle.trim() || null;
     }
     if (Object.keys(dataOrg).length) {
       await this.prisma.organization.update({
@@ -63,6 +95,10 @@ export class IntegrationsService {
       whatsappAccessTokenEnc?: string;
       whatsappBusinessAccountIdEnc?: string;
       geminiApiKeyEnc?: string;
+      tiktokClientKeyEnc?: string;
+      tiktokClientSecretEnc?: string;
+      tiktokAccessTokenEnc?: string;
+      tiktokRefreshTokenEnc?: string;
     } = {};
 
     if (dto.whatsappAccessToken !== undefined && dto.whatsappAccessToken.trim()) {
@@ -75,6 +111,18 @@ export class IntegrationsService {
     }
     if (dto.geminiApiKey !== undefined && dto.geminiApiKey.trim()) {
       credUpsert.geminiApiKeyEnc = this.crypto.encrypt(dto.geminiApiKey.trim());
+    }
+    if (dto.tiktokClientKey !== undefined && dto.tiktokClientKey.trim()) {
+      credUpsert.tiktokClientKeyEnc = this.crypto.encrypt(dto.tiktokClientKey.trim());
+    }
+    if (dto.tiktokClientSecret !== undefined && dto.tiktokClientSecret.trim()) {
+      credUpsert.tiktokClientSecretEnc = this.crypto.encrypt(dto.tiktokClientSecret.trim());
+    }
+    if (dto.tiktokAccessToken !== undefined && dto.tiktokAccessToken.trim()) {
+      credUpsert.tiktokAccessTokenEnc = this.crypto.encrypt(dto.tiktokAccessToken.trim());
+    }
+    if (dto.tiktokRefreshToken !== undefined && dto.tiktokRefreshToken.trim()) {
+      credUpsert.tiktokRefreshTokenEnc = this.crypto.encrypt(dto.tiktokRefreshToken.trim());
     }
 
     if (Object.keys(credUpsert).length) {

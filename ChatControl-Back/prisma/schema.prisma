@@ -14,6 +14,8 @@ model Organization {
   status                OrganizationStatus       @default(ACTIVE)
   hasCrm                Boolean                  @default(false)
   whatsappPhoneNumberId String?                  @unique
+  tiktokBusinessId      String?                  @unique
+  tiktokHandle          String?
   createdAt             DateTime                 @default(now())
   updatedAt             DateTime                 @default(now()) @updatedAt
   contacts              Contact[]
@@ -52,6 +54,11 @@ model OrganizationCredentials {
   whatsappAccessTokenEnc       String?
   whatsappBusinessAccountIdEnc String?
   geminiApiKeyEnc              String?
+  tiktokClientKeyEnc           String?
+  tiktokClientSecretEnc        String?
+  tiktokAccessTokenEnc         String?
+  tiktokRefreshTokenEnc        String?
+  tiktokTokenExpiresAt         DateTime?
   updatedAt                    DateTime     @default(now()) @updatedAt
   organization                 Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
@@ -210,6 +217,8 @@ model PlatformAuditLog {
 model Contact {
   id                  String         @id @default(cuid())
   phone               String
+  channel             ChannelType    @default(WHATSAPP)
+  externalHandle      String?
   email               String?
   tagId               String?
   interestStatus      String?
@@ -235,8 +244,9 @@ model Contact {
 }
 
 model Conversation {
-  id                String    @id @default(cuid())
+  id                String      @id @default(cuid())
   contactId         String
+  channel           ChannelType @default(WHATSAPP)
   lastUserMessageAt DateTime?
   createdAt         DateTime  @default(now())
   lastReadAt        DateTime?
@@ -279,6 +289,7 @@ model ConversationAssignmentLog {
 model Message {
   id                String           @id @default(cuid())
   conversationId    String
+  channel           ChannelType      @default(WHATSAPP)
   direction         MessageDirection
   type              MessageType      @default(TEXT)
   status            MessageStatus    @default(SENT)
@@ -377,6 +388,11 @@ enum UserRole {
   ORG_ADMIN
   SALES_LEADER
   AGENT
+}
+
+enum ChannelType {
+  WHATSAPP
+  TIKTOK
 }
 
 enum MessageDirection {

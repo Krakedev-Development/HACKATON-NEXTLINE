@@ -8,6 +8,7 @@ import { ConversationsQueryService } from './conversations-query.service';
 import { AuthModule } from '../auth/auth.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { WhatsAppModule } from '../whatsapp/whatsapp.module';
+import { TikTokModule } from '../tiktok/tiktok.module';
 import { AiModule } from '../ai/ai.module';
 import { SettingsModule } from '../settings/settings.module';
 import { LeadAssignmentModule } from '../lead-assignment/lead-assignment.module';
@@ -24,6 +25,7 @@ import { LeadAssignmentModule } from '../lead-assignment/lead-assignment.module'
       inject: [ConfigService],
     }),
     forwardRef(() => WhatsAppModule),
+    forwardRef(() => TikTokModule),
     AiModule,
     SettingsModule,
     forwardRef(() => LeadAssignmentModule),

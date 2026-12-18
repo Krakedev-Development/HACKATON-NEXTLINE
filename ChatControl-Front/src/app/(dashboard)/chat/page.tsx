@@ -1358,11 +1358,18 @@ export default function ChatPage() {
                   <PersonIcon />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.95rem', color: selectedId === c.id ? 'white' : '#F2F2F2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {c.name || formatPhoneDisplay(c.phone)}
-                    </span>
-                    <span style={{ fontSize: '0.7rem', color: '#444' }}>{c.lastMessageAt ? formatConversationDate(c.lastMessageAt) : ''}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem', gap: '0.35rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.95rem', color: selectedId === c.id ? 'white' : '#F2F2F2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {c.name || formatPhoneDisplay(c.phone)}
+                      </span>
+                      {c.channel === 'TIKTOK' && (
+                        <span style={{ fontSize: '0.6rem', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#F2F2F2', border: '1px solid rgba(255,255,255,0.2)', flexShrink: 0 }}>
+                          TikTok
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: '#444', flexShrink: 0 }}>{c.lastMessageAt ? formatConversationDate(c.lastMessageAt) : ''}</span>
                   </div>
                   <p style={{ fontSize: '0.8rem', color: isUnread ? '#EF4444' : (selectedId === c.id ? '#999' : '#666'), margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isUnread ? 700 : 400 }}>
                     {messageMatches[c.id] !== undefined ? `Coincidencia: ${messageMatches[c.id]}` : c.lastMessagePreview || 'Inicia una conversación'}
@@ -1397,7 +1404,14 @@ export default function ChatPage() {
                   <PersonIcon />
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>{selectedConv?.name || formatPhoneDisplay(selectedConv?.phone || '')}</h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>{selectedConv?.name || formatPhoneDisplay(selectedConv?.phone || '')}</h3>
+                    {selectedConv?.channel === 'TIKTOK' && (
+                      <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: 8, background: 'rgba(255,255,255,0.1)', color: '#F2F2F2', border: '1px solid rgba(255,255,255,0.2)' }}>
+                        TikTok
+                      </span>
+                    )}
+                  </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: canSend ? '#4ADE80' : '#EF4444' }}></div>
                     <span style={{ fontSize: '0.7rem', color: '#666', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em' }}>

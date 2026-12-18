@@ -7,6 +7,8 @@ import {
   getMe,
   getIntegrationStatus,
   updateIntegrations,
+  getTiktokOAuthUrl,
+  getTiktokWebhookUrl,
   type IntegrationStatus,
 } from '@/lib/api';
 import { Spinner } from '@/shared/ui/spinner';
@@ -24,6 +26,14 @@ function GoogleIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor">
       <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.908 3.152-1.928 4.176-1.288 1.288-3.136 2.536-6.648 2.536-5.392 0-9.808-4.368-9.808-9.76s4.416-9.76 9.808-9.76c3.144 0 5.688 1.224 7.656 3.12l2.328-2.328C19.344 1.344 16.08 0 12.48 0 5.864 0 .456 5.408.456 12s5.408 12 12.024 12c3.576 0 6.264-1.176 8.36-3.328 2.16-2.16 2.84-5.216 2.84-7.656 0-.76-.072-1.464-.192-2.104H12.48z"/>
+    </svg>
+  );
+}
+
+function TikTokIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15.2a6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.73a8.19 8.19 0 0 0 4.76 1.52V6.8a4.84 4.84 0 0 1-1-.11z" />
     </svg>
   );
 }
@@ -55,13 +65,23 @@ export default function IntegrationsPage() {
   const [waPhoneId, setWaPhoneId] = useState('');
   const [waWaba, setWaWaba] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
+  const [ttClientKey, setTtClientKey] = useState('');
+  const [ttClientSecret, setTtClientSecret] = useState('');
+  const [ttBusinessId, setTtBusinessId] = useState('');
+  const [ttHandle, setTtHandle] = useState('');
+  const [ttAccessToken, setTtAccessToken] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
   
   const [savingIntegrations, setSavingIntegrations] = useState(false);
+  const [connectingTiktok, setConnectingTiktok] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [showWaToken, setShowWaToken] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showTtSecret, setShowTtSecret] = useState(false);
+  const [showTtToken, setShowTtToken] = useState(false);
+  const tiktokWebhookUrl = getTiktokWebhookUrl();
 
   useEffect(() => {
     if (!isLoggedIn()) {
@@ -75,7 +95,19 @@ export default function IntegrationsPage() {
           router.replace('/settings');
           return;
         }
-        setStatus(await getIntegrationStatus());
+        const st = await getIntegrationStatus();
+        setStatus(st);
+        if (st.tiktokBusinessId) setTtBusinessId(st.tiktokBusinessId);
+        if (st.tiktokHandle) setTtHandle(st.tiktokHandle);
+        if (typeof window !== 'undefined') {
+          const params = new URLSearchParams(window.location.search);
+          const ttState = params.get('tiktok');
+          if (ttState === 'connected') {
+            setMsg('Cuenta de TikTok Business conectada correctamente vía OAuth.');
+          } else if (ttState === 'error') {
+            setErr(params.get('reason') || 'No se pudo completar la autorización con TikTok.');
+          }
+        }
       } catch {
         router.replace('/login');
       } finally {
@@ -95,15 +127,44 @@ export default function IntegrationsPage() {
         whatsappPhoneNumberId: waPhoneId || undefined,
         whatsappBusinessAccountId: waWaba || undefined,
         geminiApiKey: geminiKey || undefined,
+        tiktokClientKey: ttClientKey || undefined,
+        tiktokClientSecret: ttClientSecret || undefined,
+        tiktokBusinessId: ttBusinessId || undefined,
+        tiktokHandle: ttHandle || undefined,
+        tiktokAccessToken: ttAccessToken || undefined,
       });
       setStatus(next);
       setWaToken('');
       setGeminiKey('');
+      setTtClientSecret('');
+      setTtAccessToken('');
       setMsg('Guardado correctamente. Los secretos no se vuelven a mostrar.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Error al guardar');
     } finally {
       setSavingIntegrations(false);
+    }
+  }
+
+  async function handleConnectTiktokOAuth() {
+    setErr('');
+    setMsg('');
+    setConnectingTiktok(true);
+    try {
+      const { url } = await getTiktokOAuthUrl();
+      window.location.href = url;
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'No se pudo iniciar la conexión con TikTok');
+      setConnectingTiktok(false);
+    }
+  }
+
+  function handleCopyWebhook() {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(tiktokWebhookUrl).then(() => {
+        setCopiedWebhook(true);
+        setTimeout(() => setCopiedWebhook(false), 2000);
+      });
     }
   }
 
@@ -114,7 +175,7 @@ export default function IntegrationsPage() {
           Integraciones API
         </h1>
         <p style={{ color: '#8C8C8C', fontSize: '0.9rem' }}>
-          Configura y monitorea la conexión con los motores de Meta y Google Cloud.
+          Configura y monitorea la conexión con los motores de Meta, Google Cloud y TikTok Business.
         </p>
       </header>
 
@@ -154,6 +215,31 @@ export default function IntegrationsPage() {
                   <div style={{ width: 8, height: 8, borderRadius: '50%', background: status.hasGeminiKey ? '#4ADE80' : '#EF4444', boxShadow: `0 0 10px ${status.hasGeminiKey ? 'rgba(74, 222, 128, 0.4)' : 'rgba(239, 68, 68, 0.4)'}` }}></div>
                   <span style={{ fontSize: '0.9rem', color: '#F2F2F2', fontWeight: 600 }}>{status.hasGeminiKey ? 'ACTIVO' : 'PENDIENTE'}</span>
                   <span style={{ fontSize: '0.75rem', color: '#8C8C8C' }}>{status.hasGeminiKey ? '(Modelo Sincronizado)' : '(Sin configurar)'}</span>
+                </div>
+              </div>
+              <div style={{ width: '1px', background: 'rgba(64,64,64,0.3)' }}></div>
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: '0.7rem', color: '#8C8C8C', fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: '0.5rem' }}>TikTok (Business)</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <div
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: status.hasTiktokAuth ? '#4ADE80' : status.hasTiktokCredentials ? '#FBBF24' : '#EF4444',
+                      boxShadow: `0 0 10px ${status.hasTiktokAuth ? 'rgba(74, 222, 128, 0.4)' : status.hasTiktokCredentials ? 'rgba(251, 191, 36, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`,
+                    }}
+                  ></div>
+                  <span style={{ fontSize: '0.9rem', color: '#F2F2F2', fontWeight: 600 }}>
+                    {status.hasTiktokAuth ? 'ACTIVO' : status.hasTiktokCredentials ? 'PENDIENTE OAUTH' : 'PENDIENTE'}
+                  </span>
+                  <span style={{ fontSize: '0.75rem', color: '#8C8C8C' }}>
+                    {status.tiktokHandle
+                      ? `(${status.tiktokHandle})`
+                      : status.tiktokBusinessId
+                        ? `(ID: ${status.tiktokBusinessId})`
+                        : '(Sin configurar)'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -237,6 +323,134 @@ export default function IntegrationsPage() {
                   </button>
                 </div>
                 <span style={{ fontSize: '0.7rem', color: '#666' }}>Consigue tu API Key en Google AI Studio para activar las respuestas inteligentes.</span>
+              </div>
+            </div>
+
+            {/* TikTok Business Messaging Card */}
+            <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 16, padding: '1.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <div style={{ padding: '0.5rem', background: 'rgba(255, 255, 255, 0.08)', borderRadius: 10, color: '#F2F2F2' }}>
+                    <TikTokIcon className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#F2F2F2', margin: 0 }}>TikTok for Developers (Business Messaging)</h3>
+                    <span style={{ fontSize: '0.72rem', color: '#8C8C8C' }}>Recibe y responde mensajes directos de tu cuenta TikTok Business.</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleConnectTiktokOAuth}
+                  disabled={connectingTiktok || !status?.hasTiktokCredentials}
+                  style={{
+                    padding: '0.65rem 1rem',
+                    background: status?.hasTiktokCredentials ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.03)',
+                    border: '1px solid rgba(255, 255, 255, 0.18)',
+                    borderRadius: 10,
+                    color: status?.hasTiktokCredentials ? '#F2F2F2' : '#666',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: status?.hasTiktokCredentials ? 'pointer' : 'not-allowed',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                  }}
+                >
+                  {connectingTiktok && <Spinner />}
+                  {status?.hasTiktokAuth ? 'Reconectar Cuenta con TikTok (OAuth)' : 'Conectar Cuenta con TikTok (OAuth)'}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <label style={{ fontSize: '0.8rem', color: '#8C8C8C', fontWeight: 600, textTransform: 'uppercase' }}>TikTok Client Key</label>
+                    <input
+                      type="text"
+                      value={ttClientKey}
+                      onChange={(e) => setTtClientKey(e.target.value)}
+                      placeholder={status?.hasTiktokCredentials ? '•••••••••••••••• (Guardado)' : 'Ej: aw1x9k2m3n4p5q6r'}
+                      style={{ width: '100%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 10, padding: '0.85rem 1rem', color: '#F2F2F2', outline: 'none' }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <label style={{ fontSize: '0.8rem', color: '#8C8C8C', fontWeight: 600, textTransform: 'uppercase' }}>TikTok Client Secret</label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showTtSecret ? 'text' : 'password'}
+                        value={ttClientSecret}
+                        onChange={(e) => setTtClientSecret(e.target.value)}
+                        placeholder="••••••••••••••••••••••••••••••••"
+                        style={{ width: '100%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 10, padding: '0.85rem 3rem 0.85rem 1rem', color: '#F2F2F2', outline: 'none' }}
+                      />
+                      <button type="button" onClick={() => setShowTtSecret(!showTtSecret)} style={{ position: 'absolute', right: '1rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#8C8C8C', cursor: 'pointer' }}>
+                        {showTtSecret ? <EyeOffIcon className="w-5 h-5" /> : <EyeIcon className="w-5 h-5" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <label style={{ fontSize: '0.8rem', color: '#8C8C8C', fontWeight: 600, textTransform: 'uppercase' }}>TikTok Business Account ID</label>
+                    <input
+                      type="text"
+                      value={ttBusinessId}
+                      onChange={(e) => setTtBusinessId(e.target.value)}
+                      placeholder="Ej: 7192837465019283746"
+                      style={{ width: '100%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 10, padding: '0.85rem 1rem', color: '#F2F2F2', outline: 'none' }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <label style={{ fontSize: '0.8rem', color: '#8C8C8C', fontWeight: 600, textTransform: 'uppercase' }}>Usuario TikTok (@Handle Opcional)</label>
+                    <input
+                      type="text"
+                      value={ttHandle}
+                      onChange={(e) => setTtHandle(e.target.value)}
+                      placeholder="Ej: @nextline.ecuador"
+                      style={{ width: '100%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 10, padding: '0.85rem 1rem', color: '#F2F2F2', outline: 'none' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <label style={{ fontSize: '0.8rem', color: '#8C8C8C', fontWeight: 600, textTransform: 'uppercase' }}>Access Token Manual (Opcional)</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showTtToken ? 'text' : 'password'}
+                      value={ttAccessToken}
+                      onChange={(e) => setTtAccessToken(e.target.value)}
+                      placeholder="Se completa automáticamente al usar Conectar Cuenta (OAuth)"
+                      style={{ width: '100%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 10, padding: '0.85rem 3rem 0.85rem 1rem', color: '#F2F2F2', outline: 'none' }}
+                    />
+                    <button type="button" onClick={() => setShowTtToken(!showTtToken)} style={{ position: 'absolute', right: '1rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#8C8C8C', cursor: 'pointer' }}>
+                      {showTtToken ? <EyeOffIcon className="w-5 h-5" /> : <EyeIcon className="w-5 h-5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <label style={{ fontSize: '0.8rem', color: '#8C8C8C', fontWeight: 600, textTransform: 'uppercase' }}>Webhook Callback URL (Para TikTok Developers)</label>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <input
+                      type="text"
+                      readOnly
+                      value={tiktokWebhookUrl}
+                      style={{ flex: 1, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(64,64,64,0.3)', borderRadius: 10, padding: '0.75rem 1rem', color: '#A3A3A3', fontFamily: 'monospace', fontSize: '0.8rem', outline: 'none' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyWebhook}
+                      style={{ padding: '0 1rem', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(64,64,64,0.4)', borderRadius: 10, color: copiedWebhook ? '#4ADE80' : '#F2F2F2', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {copiedWebhook ? 'Copiado' : 'Copiar'}
+                    </button>
+                  </div>
+                  <span style={{ fontSize: '0.7rem', color: '#666' }}>
+                    Guarda primero el Client Key y Client Secret y luego haz clic en &ldquo;Conectar Cuenta con TikTok (OAuth)&rdquo;.
+                  </span>
+                </div>
               </div>
             </div>
 

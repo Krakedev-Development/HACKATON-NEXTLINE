@@ -1,8 +1,9 @@
-import { Injectable, BadRequestException, ForbiddenException, NotFoundException, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, NotFoundException, Logger, OnModuleInit, OnModuleDestroy, Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { MessageDirection, MessageStatus, MessageType } from '@prisma/client';
+import { ChannelType, MessageDirection, MessageStatus, MessageType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { TikTokService } from '../tiktok/tiktok.service';
 import { Window24hService } from '../common/window-24h.service';
 import { AiService } from '../ai/ai.service';
 import { SettingsService } from '../settings/settings.service';
@@ -58,6 +59,8 @@ export interface Conversation {
   tag?: string | null;
   tagId?: string | null;
   contactId?: string;
+  channel?: 'WHATSAPP' | 'TIKTOK';
+  externalHandle?: string;
   isSandboxAuthorized?: boolean;
   lastUserMessageAt: number | null;
   lastMessagePreview: string;
@@ -76,6 +79,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly whatsapp: WhatsAppService,
+    @Inject(forwardRef(() => TikTokService)) private readonly tiktok: TikTokService,
     private readonly window24h: Window24hService,
     private readonly ai: AiService,
     private readonly settings: SettingsService,
@@ -101,8 +105,16 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     replyToWamid?: string;
     quickReply?: boolean;
     referral?: Record<string, any>;
+    channel?: ChannelType;
+    externalHandle?: string;
   }): Promise<void> {
-    const phone = normalizePhone(payload.from);
+    const channel = payload.channel ?? ChannelType.WHATSAPP;
+    const phone =
+      channel === ChannelType.TIKTOK
+        ? payload.from.startsWith('tiktok:')
+          ? payload.from
+          : `tiktok:${payload.from}`
+        : normalizePhone(payload.from);
 
     // Obtener campaña activa (intentando coincidir por titular si el lead viene de un anuncio)
     let matchedCampaign: any = null;
@@ -125,6 +137,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     if (activeCampaignId) {
       contactUpdateData.campaignId = activeCampaignId;
     }
+    if (payload.externalHandle) {
+      contactUpdateData.externalHandle = payload.externalHandle;
+    }
 
     const contact = await this.prisma.contact.upsert({
       where: {
@@ -136,7 +151,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       create: { 
         organizationId: payload.organizationId, 
         phone,
-        name: payload.contactName || null,
+        channel,
+        externalHandle: payload.externalHandle || null,
+        name: payload.contactName || payload.externalHandle || null,
         campaignId: activeCampaignId,
       },
       update: contactUpdateData,
@@ -153,6 +170,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       conversation = await this.prisma.conversation.create({
         data: {
           contactId: contact.id,
+          channel,
           lastUserMessageAt: new Date(payload.timestamp),
           campaignId: activeCampaignId,
           adReferral: payload.referral ? (payload.referral as any) : undefined,
@@ -265,6 +283,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       const created = await this.prisma.message.create({
         data: {
           conversationId: conversation.id,
+          channel,
           direction: MessageDirection.IN,
           type: payload.type || MessageType.TEXT,
           status: MessageStatus.RECEIVED,
@@ -554,7 +573,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     });
     if (!conv) throw new BadRequestException('Conversación no encontrada');
     const isSandbox = this.config.get<string>('WHATSAPP_SANDBOX', 'true') === 'true';
-    if (isSandbox && !conv.contact.isSandboxAuthorized) {
+    if (conv.channel !== ChannelType.TIKTOK && isSandbox && !conv.contact.isSandboxAuthorized) {
       throw new ForbiddenException(
         'Este número no está autorizado en Meta (sandbox). Agrégalo en Contactos y márcalo como autorizado.',
       );
@@ -643,16 +662,24 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const { messageId } = await this.whatsapp.sendTextMessage(params.organizationId, {
-      to: conv.contact.phone,
-      text: params.text,
-      lastUserMessageAt,
-      replyToWamid,
-    });
+    const { messageId } =
+      conv.channel === ChannelType.TIKTOK
+        ? await this.tiktok.sendTextMessage(
+            params.organizationId,
+            conv.contact.externalHandle || conv.contact.phone,
+            params.text,
+          )
+        : await this.whatsapp.sendTextMessage(params.organizationId, {
+            to: conv.contact.phone,
+            text: params.text,
+            lastUserMessageAt,
+            replyToWamid,
+          });
     const now = new Date();
     const created = await this.prisma.message.create({
       data: {
         conversationId: params.conversationId,
+        channel: conv.channel,
         direction: MessageDirection.OUT,
         type: MessageType.TEXT,
         status: MessageStatus.SENT,
@@ -712,18 +739,28 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       : params.mimeType.startsWith('audio/') ? MessageType.AUDIO
       : MessageType.DOCUMENT;
 
-    const { messageId } = await this.whatsapp.sendMediaRaw(
-      params.organizationId,
-      conv.contact.phone,
-      params.mediaUrl,
-      params.mimeType,
-      params.fileName,
-    );
+    const { messageId } =
+      conv.channel === ChannelType.TIKTOK
+        ? await this.tiktok.sendMediaMessage(
+            params.organizationId,
+            conv.contact.externalHandle || conv.contact.phone,
+            params.mediaUrl,
+            msgType,
+            params.fileName,
+          )
+        : await this.whatsapp.sendMediaRaw(
+            params.organizationId,
+            conv.contact.phone,
+            params.mediaUrl,
+            params.mimeType,
+            params.fileName,
+          );
 
     const now = new Date();
     const created = await this.prisma.message.create({
       data: {
         conversationId: params.conversationId,
+        channel: conv.channel,
         direction: MessageDirection.OUT,
         type: msgType,
         status: MessageStatus.SENT,
@@ -793,18 +830,28 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
     const lastUserMessageAt = conv.lastUserMessageAt ? new Date(conv.lastUserMessageAt) : null;
 
-    const { messageId } = await this.whatsapp.sendMediaMessage(params.organizationId, {
-      to: conv.contact.phone,
-      mediaUrl,
-      type: params.type as any,
-      fileName,
-      lastUserMessageAt,
-    });
+    const { messageId } =
+      conv.channel === ChannelType.TIKTOK
+        ? await this.tiktok.sendMediaMessage(
+            params.organizationId,
+            conv.contact.externalHandle || conv.contact.phone,
+            mediaUrl,
+            params.type,
+            fileName,
+          )
+        : await this.whatsapp.sendMediaMessage(params.organizationId, {
+            to: conv.contact.phone,
+            mediaUrl,
+            type: params.type as any,
+            fileName,
+            lastUserMessageAt,
+          });
 
     const now = new Date();
     const created = await this.prisma.message.create({
       data: {
         conversationId: params.conversationId,
+        channel: conv.channel,
         direction: MessageDirection.OUT,
         type: params.type,
         status: MessageStatus.SENT,
@@ -1036,21 +1083,29 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         const text = item.messageText.trim();
         let wamid = `fidel_followup_${item.stage}_${Date.now()}_${Math.random().toString(36).substring(7)}`;
         try {
-          const sent = await this.whatsapp.sendTextMessageRaw(
-            conv.contact.organizationId,
-            conv.contact.phone,
-            text,
-          );
+          const sent =
+            conv.channel === ChannelType.TIKTOK
+              ? await this.tiktok.sendTextMessage(
+                  conv.contact.organizationId,
+                  conv.contact.externalHandle || conv.contact.phone,
+                  text,
+                )
+              : await this.whatsapp.sendTextMessageRaw(
+                  conv.contact.organizationId,
+                  conv.contact.phone,
+                  text,
+                );
           if (sent?.messageId) wamid = sent.messageId;
         } catch (err: any) {
           this.logger.warn(
-            `Seguimiento WhatsApp omitido/fallido (${err?.message || err}), guardando localmente`,
+            `Seguimiento saliente omitido/fallido (${err?.message || err}), guardando localmente`,
           );
         }
 
         const created = await this.prisma.message.create({
           data: {
             conversationId,
+            channel: conv.channel,
             direction: MessageDirection.OUT,
             type: MessageType.TEXT,
             status: MessageStatus.SENT,
@@ -1210,7 +1265,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     const conv = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
       include: {
-        contact: { select: { organizationId: true, phone: true } },
+        contact: { select: { organizationId: true, phone: true, externalHandle: true } },
         campaign: { select: { name: true } },
       },
     });
@@ -1500,17 +1555,25 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
       let wamid = `fidel_${Date.now()}_${Math.random().toString(36).substring(7)}`;
 
-      // Si WhatsApp está configurado en la organización, enviar saliente por Cloud API
+      // Enviar saliente por el canal correspondiente (WhatsApp Cloud API o TikTok)
       try {
-        const sent = await this.whatsapp.sendTextMessageRaw(resolvedOrgId, resolvedPhone, replyText);
+        const sent =
+          conv.channel === ChannelType.TIKTOK
+            ? await this.tiktok.sendTextMessage(
+                resolvedOrgId,
+                conv.contact.externalHandle || resolvedPhone,
+                replyText,
+              )
+            : await this.whatsapp.sendTextMessageRaw(resolvedOrgId, resolvedPhone, replyText);
         if (sent?.messageId) wamid = sent.messageId;
       } catch (err: any) {
-        this.logger.warn(`Envío WhatsApp omitido/fallido (${err?.message || err}), guardando localmente`);
+        this.logger.warn(`Envío saliente omitido/fallido (${err?.message || err}), guardando localmente`);
       }
 
       const created = await this.prisma.message.create({
         data: {
           conversationId,
+          channel: conv.channel,
           direction: MessageDirection.OUT,
           type: MessageType.TEXT,
           status: MessageStatus.SENT,
