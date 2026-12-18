@@ -23,7 +23,7 @@ import { OrgMemberGuard } from '../auth/org-member.guard';
 import { ChatService } from './chat.service';
 import { StorageService } from '../common/storage.service';
 import { LeadAssignmentService } from '../lead-assignment/lead-assignment.service';
-import { IsNotEmpty, IsString, IsOptional, IsBoolean, IsArray } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional, IsBoolean, IsArray, MaxLength } from 'class-validator';
 
 class SendMessageDto {
   @IsString()
@@ -39,6 +39,11 @@ class AssignConversationDto {
   @IsOptional()
   @IsString()
   assignToUserId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 
 class ToggleAiDto {
@@ -245,13 +250,19 @@ export class ChatController {
   }
 
   @Post('conversations/:id/assign')
-  @Roles(UserRole.ORG_ADMIN)
+  @Roles(UserRole.ORG_ADMIN, UserRole.SALES_LEADER)
   async assignConversation(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
     @Body() dto: AssignConversationDto,
   ) {
-    await this.chat.assignConversation(id, user.organizationId!, dto.assignToUserId ?? null);
+    await this.chat.assignConversation(
+      id,
+      user.organizationId!,
+      dto.assignToUserId ?? null,
+      { userId: user.userId, role: user.role },
+      dto.reason,
+    );
     return { ok: true };
   }
 

@@ -350,6 +350,10 @@ export default function ChatPage() {
   const [orgUsers, setOrgUsers] = useState<Array<{ id: string; email: string; displayName: string | null; role: string }>>([]);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignSearch, setAssignSearch] = useState('');
+  const [pendingAssignUserId, setPendingAssignUserId] = useState<string | null | undefined>(undefined);
+  const [reassignReason, setReassignReason] = useState('');
+  const [reassignError, setReassignError] = useState('');
+  const [assigning, setAssigning] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -843,14 +847,55 @@ export default function ChatPage() {
     setFilePreview(null);
   }
 
-  async function handleAssign(userId: string | null) {
+  function closeAssignModal() {
+    setAssignModalOpen(false);
+    setAssignSearch('');
+    setPendingAssignUserId(undefined);
+    setReassignReason('');
+    setReassignError('');
+  }
+
+  async function handleAssign(userId: string | null, reason?: string) {
     if (!selectedId) return;
+    const needsReason =
+      userRole === 'SALES_LEADER' &&
+      Boolean(selectedConv?.assignedToUserId) &&
+      selectedConv?.assignedToUserId !== userId;
+
+    if (needsReason && reason === undefined) {
+      setPendingAssignUserId(userId);
+      setReassignReason('');
+      setReassignError('');
+      return;
+    }
+
+    const trimmedReason = reason?.trim() || '';
+    if (needsReason && trimmedReason.length < 3) {
+      setReassignError('Debes indicar un motivo de al menos 3 caracteres.');
+      return;
+    }
+
+    setAssigning(true);
+    setReassignError('');
     try {
-      await assignConversation(selectedId, userId);
-      setAssignModalOpen(false);
-      setAssignSearch('');
+      await assignConversation(selectedId, userId, trimmedReason || undefined);
+      closeAssignModal();
       loadConversations(false);
-    } catch (err) {}
+      if (needsReason) {
+        setToastMessage('Lead reasignado correctamente.');
+        setTimeout(() => setToastMessage(''), 4000);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Error al reasignar el lead.';
+      if (needsReason) {
+        setReassignError(msg);
+      } else {
+        setToastMessage(msg);
+        setTimeout(() => setToastMessage(''), 4000);
+      }
+    } finally {
+      setAssigning(false);
+    }
   }
 
   async function handleBackfill() {
@@ -1526,9 +1571,14 @@ export default function ChatPage() {
                   )}
                 </button>
 
-                {userRole === 'ORG_ADMIN' && (
+                {(userRole === 'ORG_ADMIN' || userRole === 'SALES_LEADER') && (
                   <button
-                    onClick={() => setAssignModalOpen(true)}
+                    onClick={() => {
+                      setPendingAssignUserId(undefined);
+                      setReassignReason('');
+                      setReassignError('');
+                      setAssignModalOpen(true);
+                    }}
                     style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)', color: '#8C8C8C', padding: '0.6rem 1.2rem', borderRadius: '10px', fontSize: '0.65rem', fontWeight: 700, cursor: 'pointer', textTransform: 'uppercase' }}
                   >
                     {selectedConv?.assignedToUserId ? 'Reasignar' : 'Asignar'}
@@ -2828,62 +2878,179 @@ export default function ChatPage() {
       {/* Modal de asignación */}
       {assignModalOpen && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '2rem' }}
-          onClick={() => { setAssignModalOpen(false); setAssignSearch(''); }}>
+          onClick={closeAssignModal}>
           <div onClick={e => e.stopPropagation()} style={{ background: '#080808', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '28px', width: '100%', maxWidth: '500px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}>
             <div style={{ padding: '1.5rem 1.5rem 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-              <h2 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#F2F2F2', margin: 0, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Seleccionar agente</h2>
-              <button onClick={() => { setAssignModalOpen(false); setAssignSearch(''); }} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '50%', width: '32px', height: '32px', color: '#8C8C8C', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Cerrar"><CloseIcon style={{ width: '0.85rem', height: '0.85rem' }} /></button>
+              <h2 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#F2F2F2', margin: 0, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                {pendingAssignUserId !== undefined ? 'Motivo de reasignación' : 'Seleccionar agente'}
+              </h2>
+              <button onClick={closeAssignModal} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '50%', width: '32px', height: '32px', color: '#8C8C8C', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Cerrar"><CloseIcon style={{ width: '0.85rem', height: '0.85rem' }} /></button>
             </div>
-            <div style={{ padding: '1rem 1.5rem', flexShrink: 0 }}>
-              <div style={{ position: 'relative' }}>
-                <svg style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: '#444', width: '1rem', height: '1rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
-                </svg>
-                <input
-                  type="text"
-                  placeholder="Buscar por nombre o correo..."
-                  value={assignSearch}
-                  onChange={e => setAssignSearch(e.target.value)}
-                  autoFocus
-                  style={{ width: '100%', background: '#000', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '14px', padding: '0.85rem 1rem 0.85rem 3rem', color: '#F2F2F2', fontSize: '0.9rem', outline: 'none' }}
-                />
-              </div>
-            </div>
-            <div style={{ flex: 1, overflowY: 'auto', padding: '0.5rem 1.5rem 1.5rem' }}>
-              <button
-                onClick={() => handleAssign(null)}
-                style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.75rem 1rem', background: 'rgba(255,255,255,0.02)', border: '1px solid transparent', borderRadius: '16px', color: '#666', fontSize: '0.9rem', cursor: 'pointer', textAlign: 'left', marginBottom: '0.25rem' }}
-              >
-                <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#444' }}>
-                  <svg style={{ width: '1.1rem', height: '1.1rem' }} viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+
+            {pendingAssignUserId !== undefined ? (
+              <div style={{ padding: '1.25rem 1.5rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div style={{ padding: '0.85rem 1rem', borderRadius: '14px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.85rem', color: '#A3A3A3' }}>
+                  Reasignar a:{' '}
+                  <strong style={{ color: '#F2F2F2' }}>
+                    {pendingAssignUserId === null
+                      ? 'Sin asignar'
+                      : (() => {
+                          const target = orgUsers.find(u => u.id === pendingAssignUserId);
+                          return target ? (target.displayName || target.email) : pendingAssignUserId;
+                        })()}
+                  </strong>
                 </div>
-                <span>Sin asignar</span>
-              </button>
-              {filteredUsers.map(u => {
-                const isCurrent = selectedConv?.assignedToUserId === u.id;
-                return (
+
+                <div>
+                  <span style={{ display: 'block', fontSize: '0.7rem', color: '#8C8C8C', fontWeight: 700, textTransform: 'uppercase', marginBottom: '0.5rem' }}>
+                    Motivos rápidos
+                  </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    {[
+                      'Sobrecarga del asesor',
+                      'Especialidad de producto',
+                      'Ausencia / cambio de turno',
+                      'Solicitud del cliente',
+                    ].map(preset => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setReassignReason(preset);
+                          setReassignError('');
+                        }}
+                        style={{
+                          padding: '0.35rem 0.7rem',
+                          borderRadius: '999px',
+                          border: reassignReason === preset ? '1px solid #EF4444' : '1px solid rgba(255,255,255,0.1)',
+                          background: reassignReason === preset ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.04)',
+                          color: reassignReason === preset ? '#FCA5A5' : '#D4D4D4',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: '#8C8C8C', fontWeight: 700, textTransform: 'uppercase', marginBottom: '0.5rem' }}>
+                    Motivo de reasignación (obligatorio)
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={500}
+                    autoFocus
+                    placeholder="Explica brevemente por qué estás reasignando este lead..."
+                    value={reassignReason}
+                    onChange={e => {
+                      setReassignReason(e.target.value);
+                      if (reassignError) setReassignError('');
+                    }}
+                    style={{ width: '100%', background: '#000', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '14px', padding: '0.85rem 1rem', color: '#F2F2F2', fontSize: '0.88rem', outline: 'none', resize: 'vertical' }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.35rem', fontSize: '0.7rem', color: '#666' }}>
+                    <span>Quedará registrado en la auditoría de asignaciones.</span>
+                    <span>{reassignReason.length}/500</span>
+                  </div>
+                </div>
+
+                {reassignError && (
+                  <div style={{ padding: '0.7rem 0.9rem', borderRadius: '10px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: '#FCA5A5', fontSize: '0.78rem' }}>
+                    {reassignError}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.25rem' }}>
                   <button
-                    key={u.id}
-                    onClick={() => handleAssign(u.id)}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.75rem 1rem', background: isCurrent ? 'rgba(239,68,68,0.08)' : 'rgba(255,255,255,0.02)', border: isCurrent ? '1px solid rgba(239,68,68,0.2)' : '1px solid transparent', borderRadius: '16px', cursor: 'pointer', textAlign: 'left', marginBottom: '0.25rem', transition: 'all 0.2s' }}
-                    onMouseEnter={e => { if (!isCurrent) e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
-                    onMouseLeave={e => { if (!isCurrent) e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; }}
+                    type="button"
+                    disabled={assigning}
+                    onClick={() => {
+                      setPendingAssignUserId(undefined);
+                      setReassignError('');
+                    }}
+                    style={{ padding: '0.75rem 1.2rem', borderRadius: '12px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#D4D4D4', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}
                   >
-                    <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: isCurrent ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: isCurrent ? '#EF4444' : '#444' }}>
+                    Volver
+                  </button>
+                  <button
+                    type="button"
+                    disabled={assigning || reassignReason.trim().length < 3}
+                    onClick={() => handleAssign(pendingAssignUserId, reassignReason)}
+                    style={{
+                      flex: 1,
+                      padding: '0.75rem 1.2rem',
+                      borderRadius: '12px',
+                      background: assigning || reassignReason.trim().length < 3 ? '#1A1A1A' : 'linear-gradient(135deg, #EF4444 0%, #B91C1C 100%)',
+                      border: 'none',
+                      color: assigning || reassignReason.trim().length < 3 ? '#666' : 'white',
+                      fontSize: '0.8rem',
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      cursor: assigning || reassignReason.trim().length < 3 ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {assigning ? 'Reasignando...' : 'Confirmar Reasignación'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div style={{ padding: '1rem 1.5rem', flexShrink: 0 }}>
+                  <div style={{ position: 'relative' }}>
+                    <svg style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: '#444', width: '1rem', height: '1rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+                    </svg>
+                    <input
+                      type="text"
+                      placeholder="Buscar por nombre o correo..."
+                      value={assignSearch}
+                      onChange={e => setAssignSearch(e.target.value)}
+                      autoFocus
+                      style={{ width: '100%', background: '#000', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '14px', padding: '0.85rem 1rem 0.85rem 3rem', color: '#F2F2F2', fontSize: '0.9rem', outline: 'none' }}
+                    />
+                  </div>
+                </div>
+                <div style={{ flex: 1, overflowY: 'auto', padding: '0.5rem 1.5rem 1.5rem' }}>
+                  <button
+                    onClick={() => handleAssign(null)}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.75rem 1rem', background: 'rgba(255,255,255,0.02)', border: '1px solid transparent', borderRadius: '16px', color: '#666', fontSize: '0.9rem', cursor: 'pointer', textAlign: 'left', marginBottom: '0.25rem' }}
+                  >
+                    <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#444' }}>
                       <svg style={{ width: '1.1rem', height: '1.1rem' }} viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <span style={{ display: 'block', fontSize: '0.9rem', color: '#F2F2F2', fontWeight: 600 }}>{u.displayName || 'Sin Nombre'}</span>
-                      <span style={{ fontSize: '0.75rem', color: '#666' }}>{u.email}</span>
-                    </div>
-                    {isCurrent && <span style={{ fontSize: '0.9rem', color: '#EF4444', fontWeight: 800 }}>✓</span>}
+                    <span>Sin asignar</span>
                   </button>
-                );
-              })}
-              {filteredUsers.length === 0 && (
-                <div style={{ padding: '3rem', textAlign: 'center', color: '#444', fontSize: '0.85rem' }}>No se encontraron agentes.</div>
-              )}
-            </div>
+                  {filteredUsers.map(u => {
+                    const isCurrent = selectedConv?.assignedToUserId === u.id;
+                    return (
+                      <button
+                        key={u.id}
+                        onClick={() => handleAssign(u.id)}
+                        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.75rem 1rem', background: isCurrent ? 'rgba(239,68,68,0.08)' : 'rgba(255,255,255,0.02)', border: isCurrent ? '1px solid rgba(239,68,68,0.2)' : '1px solid transparent', borderRadius: '16px', cursor: 'pointer', textAlign: 'left', marginBottom: '0.25rem', transition: 'all 0.2s' }}
+                        onMouseEnter={e => { if (!isCurrent) e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
+                        onMouseLeave={e => { if (!isCurrent) e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; }}
+                      >
+                        <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: isCurrent ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: isCurrent ? '#EF4444' : '#444' }}>
+                          <svg style={{ width: '1.1rem', height: '1.1rem' }} viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <span style={{ display: 'block', fontSize: '0.9rem', color: '#F2F2F2', fontWeight: 600 }}>{u.displayName || 'Sin Nombre'}</span>
+                          <span style={{ fontSize: '0.75rem', color: '#666' }}>{u.email}</span>
+                        </div>
+                        {isCurrent && <span style={{ fontSize: '0.9rem', color: '#EF4444', fontWeight: 800 }}>✓</span>}
+                      </button>
+                    );
+                  })}
+                  {filteredUsers.length === 0 && (
+                    <div style={{ padding: '3rem', textAlign: 'center', color: '#444', fontSize: '0.85rem' }}>No se encontraron agentes.</div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

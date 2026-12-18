@@ -245,10 +245,14 @@ export async function sendMessage(
 export async function assignConversation(
   conversationId: string,
   assignToUserId: string | null,
+  reason?: string,
 ): Promise<{ ok: boolean }> {
   return api(`/chat/conversations/${conversationId}/assign`, {
     method: 'POST',
-    body: JSON.stringify({ assignToUserId }),
+    body: JSON.stringify({
+      assignToUserId,
+      ...(reason ? { reason } : {}),
+    }),
   });
 }
 
