@@ -932,11 +932,23 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     conversationId: string,
     organizationId: string,
     assignToUserId: string | null,
+    actor?: { userId: string; role: string },
+    reason?: string,
   ): Promise<void> {
     const conv = await this.prisma.conversation.findFirst({
       where: { id: conversationId, contact: { organizationId } },
     });
     if (!conv) throw new NotFoundException('Conversación no encontrada');
+
+    const isReassignment =
+      Boolean(conv.assignedToUserId) && conv.assignedToUserId !== assignToUserId;
+    const trimmedReason = reason?.trim() || '';
+
+    if (actor?.role === 'SALES_LEADER' && isReassignment && trimmedReason.length < 3) {
+      throw new BadRequestException(
+        'Debes indicar un motivo para reasignar este lead (mínimo 3 caracteres).',
+      );
+    }
 
     if (assignToUserId) {
       const user = await this.prisma.user.findFirst({
@@ -952,6 +964,18 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         assignedAt: assignToUserId ? new Date() : null,
       },
     });
+
+    if (actor?.userId && conv.assignedToUserId !== assignToUserId) {
+      await this.prisma.conversationAssignmentLog.create({
+        data: {
+          conversationId,
+          fromUserId: conv.assignedToUserId,
+          toUserId: assignToUserId,
+          reassignedByUserId: actor.userId,
+          reason: trimmedReason || 'manual',
+        },
+      });
+    }
 
     this.chatGateway.emitConversationAssigned(
       organizationId,
