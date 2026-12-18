@@ -944,6 +944,12 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       Boolean(conv.assignedToUserId) && conv.assignedToUserId !== assignToUserId;
     const trimmedReason = reason?.trim() || '';
 
+    if (actor?.role === 'SALES_LEADER' && assignToUserId === actor.userId) {
+      throw new BadRequestException(
+        'Un líder de ventas no puede asignarse ni reasignarse leads a sí mismo.',
+      );
+    }
+
     if (actor?.role === 'SALES_LEADER' && isReassignment && trimmedReason.length < 3) {
       throw new BadRequestException(
         'Debes indicar un motivo para reasignar este lead (mínimo 3 caracteres).',
