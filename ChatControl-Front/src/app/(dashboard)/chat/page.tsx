@@ -857,10 +857,17 @@ export default function ChatPage() {
 
   async function handleAssign(userId: string | null, reason?: string) {
     if (!selectedId) return;
+    const targetUser = userId ? orgUsers.find(u => u.id === userId) : null;
+    const isSelfAssign =
+      userRole === 'SALES_LEADER' &&
+      userId != null &&
+      ((currentUserId != null && userId === currentUserId) ||
+        (currentUserEmail != null &&
+          targetUser?.email.toLowerCase() === currentUserEmail.toLowerCase()));
     const needsReason =
       userRole === 'SALES_LEADER' &&
-      Boolean(selectedConv?.assignedToUserId) &&
-      selectedConv?.assignedToUserId !== userId;
+      selectedConv?.assignedToUserId !== userId &&
+      (Boolean(selectedConv?.assignedToUserId) || isSelfAssign);
 
     if (needsReason && reason === undefined) {
       setPendingAssignUserId(userId);
@@ -923,14 +930,6 @@ export default function ChatPage() {
 
   const filteredUsers = orgUsers
     .filter(u => {
-      if (userRole === 'SALES_LEADER') {
-        const isSalesLeader = u.role === 'SALES_LEADER';
-        const isSelf =
-          (currentUserId != null && u.id === currentUserId) ||
-          (currentUserEmail != null &&
-            u.email.toLowerCase() === currentUserEmail.toLowerCase());
-        if (isSalesLeader || isSelf) return false;
-      }
       const q = assignSearch.toLowerCase();
       return (u.displayName?.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
     })
