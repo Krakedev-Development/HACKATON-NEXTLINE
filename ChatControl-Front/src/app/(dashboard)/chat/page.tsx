@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useState, useRef } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { io, Socket } from 'socket.io-client';
@@ -265,6 +265,17 @@ function PaperclipIcon({ style }: { style?: React.CSSProperties }) {
   );
 }
 
+const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const WEEKDAY_FORMATTER = new Intl.DateTimeFormat('es-ES', { weekday: 'long' });
+const SHORT_DATE_SAME_YEAR_FORMATTER = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+const SHORT_DATE_WITH_YEAR_FORMATTER = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+const LONG_DATE_SAME_YEAR_FORMATTER = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long' });
+const LONG_DATE_WITH_YEAR_FORMATTER = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+
+function formatMessageTime(timestamp: number | string) {
+  return TIME_FORMATTER.format(new Date(timestamp));
+}
+
 function isSameLocalDay(firstTimestamp: number, secondTimestamp: number) {
   const first = new Date(firstTimestamp);
   const second = new Date(secondTimestamp);
@@ -282,11 +293,9 @@ function dayLabel(timestamp: number) {
   if (isSameLocalDay(timestamp, today.getTime())) return 'Hoy';
   if (isSameLocalDay(timestamp, yesterday.getTime())) return 'Ayer';
 
-  return date.toLocaleDateString('es-ES', {
-    day: 'numeric',
-    month: 'long',
-    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
-  });
+  return date.getFullYear() === today.getFullYear()
+    ? LONG_DATE_SAME_YEAR_FORMATTER.format(date)
+    : LONG_DATE_WITH_YEAR_FORMATTER.format(date);
 }
 
 function formatConversationDate(timestamp: number) {
@@ -296,19 +305,456 @@ function formatConversationDate(timestamp: number) {
   const daysAgo = Math.round((calendarDay(today) - calendarDay(date)) / (24 * 60 * 60 * 1000));
 
   if (daysAgo === 0) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return TIME_FORMATTER.format(date);
   }
   if (daysAgo === 1) return 'Ayer';
   if (daysAgo > 1 && daysAgo < 7) {
-    return date.toLocaleDateString('es-ES', { weekday: 'long' });
+    return WEEKDAY_FORMATTER.format(date);
   }
 
-  return date.toLocaleDateString('es-ES', {
-    day: 'numeric',
-    month: 'short',
-    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
-  });
+  return date.getFullYear() === today.getFullYear()
+    ? SHORT_DATE_SAME_YEAR_FORMATTER.format(date)
+    : SHORT_DATE_WITH_YEAR_FORMATTER.format(date);
 }
+
+function renderMessageStatus(status?: string) {
+  if (!status || status === 'SENDING') return null;
+  if (status === 'SENT') return <span style={{ fontSize: '0.6rem', color: '#888' }}>✓</span>;
+  if (status === 'DELIVERED') return <span style={{ fontSize: '0.6rem', color: '#888' }}>✓✓</span>;
+  if (status === 'READ') return <span style={{ fontSize: '0.6rem', color: '#60A5FA' }}>✓✓</span>;
+  if (status === 'FAILED') return <span style={{ fontSize: '0.6rem', color: '#EF4444' }}>✗</span>;
+  return null;
+}
+
+const ConversationListItem = memo(function ConversationListItem({
+  conversation: c,
+  isSelected,
+  matchSnippet,
+  onSelect,
+}: {
+  conversation: Conversation;
+  isSelected: boolean;
+  matchSnippet?: string;
+  onSelect: (id: string) => void;
+}) {
+  const isUnread = (c.unreadCount ?? 0) > 0 && !isSelected;
+  return (
+    <button
+      onClick={() => onSelect(c.id)}
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '1rem',
+        padding: '1rem',
+        borderRadius: '16px',
+        border: 'none',
+        background: isSelected ? 'rgba(239, 68, 68, 0.08)' : 'transparent',
+        cursor: 'pointer',
+        transition: 'all 0.2s ease',
+        textAlign: 'left',
+        marginBottom: '0.25rem',
+        position: 'relative',
+      }}
+      onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; }}
+      onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+    >
+      <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: isSelected ? '#EF4444' : 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: isSelected ? 'white' : '#666', transition: 'all 0.3s' }}>
+        <PersonIcon />
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem', gap: '0.35rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+            <span style={{ fontWeight: 700, fontSize: '0.95rem', color: isSelected ? 'white' : '#F2F2F2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {c.name || formatPhoneDisplay(c.phone)}
+            </span>
+            {c.channel === 'TIKTOK' && (
+              <span style={{ fontSize: '0.6rem', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#F2F2F2', border: '1px solid rgba(255,255,255,0.2)', flexShrink: 0 }}>
+                TikTok
+              </span>
+            )}
+          </div>
+          <span style={{ fontSize: '0.7rem', color: '#444', flexShrink: 0 }}>{c.lastMessageAt ? formatConversationDate(c.lastMessageAt) : ''}</span>
+        </div>
+        <p style={{ fontSize: '0.8rem', color: isUnread ? '#EF4444' : (isSelected ? '#999' : '#666'), margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isUnread ? 700 : 400 }}>
+          {matchSnippet !== undefined ? `Coincidencia: ${matchSnippet}` : c.lastMessagePreview || 'Inicia una conversación'}
+        </p>
+      </div>
+      {isUnread && (
+        <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#EF4444', position: 'absolute', right: '1.25rem', top: '50%', transform: 'translateY(-50%)', boxShadow: '0 0 10px #EF4444' }}></div>
+      )}
+    </button>
+  );
+});
+
+const MessageBubble = memo(function MessageBubble({
+  message: m,
+  startsNewDay,
+  contactName,
+  isReadOnlySupervisor,
+  onReply,
+  onOpenLightbox,
+}: {
+  message: Message;
+  startsNewDay: boolean;
+  contactName?: string;
+  isReadOnlySupervisor: boolean;
+  onReply: (m: Message) => void;
+  onOpenLightbox: (url: string) => void;
+}) {
+  const isAgent = !m.fromUser;
+  const hasMedia = !!m.mediaUrl;
+  const isImage = m.type === 'IMAGE';
+  const isVideo = m.type === 'VIDEO';
+  const isAudio = m.type === 'AUDIO';
+  const isDocument = m.type === 'DOCUMENT';
+  const isSticker = isImage && m.mimeType?.toLowerCase() === 'image/webp';
+  // WhatsApp le da a los mensajes con foto/video y anuncios un ancho de "tarjeta" fijo
+  // (el contenido se adapta a ese ancho), a diferencia del texto que se ajusta
+  // libremente al contenido. Sin esto, un video o anuncio se estira demasiado horizontalmente.
+  const isMediaCard = ((isImage || isVideo) && !isSticker) || !!m.referral;
+
+  return (
+    <Fragment>
+      {startsNewDay && (
+        <div style={{ alignSelf: 'center', background: 'rgba(255,255,255,0.03)', padding: '0.4rem 1rem', borderRadius: '20px', fontSize: '0.7rem', color: '#444', fontWeight: 700, textTransform: 'uppercase' }}>
+          {dayLabel(m.timestamp)}
+        </div>
+      )}
+      <div id={`msg-${m.id}`} style={{ display: 'flex', flexDirection: 'column', alignItems: isAgent ? 'flex-end' : 'flex-start', maxWidth: '75%', width: isMediaCard ? 'min(320px, 100%)' : undefined, alignSelf: isAgent ? 'flex-end' : 'flex-start' }}>
+        <div style={{
+          width: isMediaCard ? '100%' : undefined,
+          padding: (isImage || isVideo) && !m.text ? '0' : '1rem 1.25rem',
+          borderRadius: isAgent ? '20px 20px 4px 20px' : '20px 20px 20px 4px',
+          background: isSticker
+            ? 'transparent'
+            : (isImage || isVideo) && !m.text
+              ? 'transparent'
+              : isAgent
+                ? (m.fromAi ? 'linear-gradient(135deg, #0284C7 0%, #0369A1 100%)' : 'linear-gradient(135deg, #EF4444 0%, #991B1B 100%)')
+                : '#1A1A1A',
+          color: 'white',
+          fontSize: '0.95rem',
+          lineHeight: '1.5',
+          boxShadow: isSticker || ((isImage || isVideo) && !m.text) ? 'none' : isAgent ? (m.fromAi ? '0 10px 25px rgba(2, 132, 199, 0.25)' : '0 10px 25px rgba(239, 68, 68, 0.15)') : 'none',
+          border: isSticker || ((isImage || isVideo) && !m.text) ? 'none' : isAgent ? 'none' : '1px solid rgba(255,255,255,0.05)',
+          overflow: 'hidden',
+        }}>
+          {m.referral && (
+            <div
+              style={{
+                background: 'rgba(0,0,0,0.35)',
+                border: '1px solid rgba(239, 68, 68, 0.4)',
+                borderLeft: '4px solid #EF4444',
+                borderRadius: '10px',
+                padding: '0.65rem 0.85rem',
+                marginBottom: '0.75rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.35rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#EF4444', fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <MegaphoneIcon style={{ width: '0.8rem', height: '0.8rem' }} />
+                  <span>
+                    {m.referral.source_url?.toLowerCase().includes('instagram') ? 'Anuncio de Instagram' : 'Anuncio de Facebook'}
+                  </span>
+                </div>
+                {getAdUrl(m.referral) && (
+                  <a
+                    href={getAdUrl(m.referral)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      fontSize: '0.68rem',
+                      color: 'rgba(255,255,255,0.75)',
+                      textDecoration: 'none',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                      background: 'rgba(255,255,255,0.08)',
+                      padding: '0.2rem 0.45rem',
+                      borderRadius: '6px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span>Ver anuncio</span>
+                    <svg style={{ width: '0.65rem', height: '0.65rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                      <polyline points="15 3 21 3 21 9" />
+                      <line x1="10" y1="14" x2="21" y2="3" />
+                    </svg>
+                  </a>
+                )}
+              </div>
+              {(m.referral.image_url || m.referral.thumbnail_url || m.referral.video_url) && (
+                <div style={{ borderRadius: '8px', overflow: 'hidden', maxHeight: '160px', marginTop: '0.2rem' }}>
+                  <img
+                    src={m.referral.image_url || m.referral.thumbnail_url || m.referral.video_url}
+                    alt={m.referral.headline || 'Anuncio'}
+                    style={{ width: '100%', height: 'auto', maxHeight: '160px', objectFit: 'cover', display: 'block' }}
+                    onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none'; }}
+                  />
+                </div>
+              )}
+              {(() => {
+                const welcomeText = typeof m.referral.welcome_message === 'string'
+                  ? m.referral.welcome_message
+                  : m.referral.welcome_message?.text;
+                return welcomeText ? (
+                  <div style={{
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    borderRadius: '8px',
+                    padding: '0.45rem 0.65rem',
+                    border: '1px dashed rgba(255, 255, 255, 0.12)',
+                  }}>
+                    <div style={{ fontSize: '0.65rem', color: '#EF4444', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.2rem' }}>
+                      Saludo automático
+                    </div>
+                    <div style={{ fontSize: '0.82rem', color: 'rgba(255, 255, 255, 0.95)', lineHeight: '1.4' }}>
+                      {welcomeText}
+                    </div>
+                  </div>
+                ) : null;
+              })()}
+              {m.referral.headline && (
+                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'white', lineHeight: '1.3' }}>
+                  {m.referral.headline}
+                </div>
+              )}
+              {m.referral.body && (
+                <div style={{ fontSize: '0.75rem', color: 'rgba(255, 255, 255, 0.72)', lineHeight: '1.35' }}>
+                  {m.referral.body}
+                </div>
+              )}
+            </div>
+          )}
+          {m.replyTo && (
+            <div
+              onClick={() => document.getElementById(`msg-${m.replyTo!.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+              style={{
+                display: 'flex', flexDirection: 'column', gap: '0.15rem',
+                background: 'rgba(0,0,0,0.18)', borderLeft: '3px solid rgba(255,255,255,0.6)',
+                borderRadius: '8px', padding: '0.4rem 0.6rem', marginBottom: '0.6rem', cursor: 'pointer',
+              }}
+            >
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, color: 'rgba(255,255,255,0.85)' }}>
+                {m.replyTo.fromUser ? (contactName || 'Contacto') : 'Tú'}
+              </span>
+              <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {m.replyTo.text || (m.replyTo.type && m.replyTo.type !== 'TEXT' ? `📎 ${m.replyTo.type}` : '')}
+              </span>
+            </div>
+          )}
+          {!m.replyTo && m.isReply && (
+            <div
+              style={{
+                display: 'flex', alignItems: 'center', gap: '0.35rem',
+                background: 'rgba(0,0,0,0.18)', borderLeft: '3px solid rgba(255,255,255,0.35)',
+                borderRadius: '8px', padding: '0.4rem 0.6rem', marginBottom: '0.6rem',
+              }}
+            >
+              <ReplyIcon style={{ width: '0.7rem', height: '0.7rem', color: 'rgba(255,255,255,0.5)' }} />
+              <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)', fontStyle: 'italic' }}>
+                Respondiendo a un mensaje no disponible
+              </span>
+            </div>
+          )}
+          {hasMedia && (
+            <div style={{ marginBottom: m.text ? '0.75rem' : '0' }}>
+              {isImage && (
+                <img
+                  src={m.mediaUrl!}
+                  alt={m.fileName || 'Imagen'}
+                  onClick={() => onOpenLightbox(m.mediaUrl!)}
+                  style={isSticker ? {
+                    maxWidth: '120px',
+                    maxHeight: '120px',
+                    borderRadius: '0',
+                    display: 'block',
+                    objectFit: 'contain',
+                    cursor: 'zoom-in',
+                  } : {
+                    width: '100%',
+                    height: 'auto',
+                    maxHeight: '420px',
+                    borderRadius: '16px',
+                    display: 'block',
+                    objectFit: 'cover',
+                    cursor: 'zoom-in',
+                  }}
+                />
+              )}
+              {isVideo && (
+                <video
+                  src={m.mediaUrl!}
+                  controls
+                  style={{
+                    width: '100%',
+                    height: 'auto',
+                    maxHeight: '420px',
+                    borderRadius: '16px',
+                    display: 'block',
+                    objectFit: 'cover',
+                  }}
+                />
+              )}
+              {isAudio && (
+                <AudioPlayer src={m.mediaUrl!} isAgent={isAgent} />
+              )}
+              {isDocument && (
+                <a
+                  href={`${m.mediaUrl!}${m.mediaUrl!.includes('?') ? '&' : '?'}download=${encodeURIComponent(m.fileName || 'documento')}`}
+                  download={m.fileName || 'documento'}
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    color: isAgent ? '#FFF' : '#EF4444',
+                    textDecoration: 'none',
+                    background: 'rgba(255,255,255,0.06)',
+                    padding: '0.75rem 1rem',
+                    borderRadius: '12px',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                  }}
+                >
+                  <svg style={{ width: '1.5rem', height: '1.5rem', flexShrink: 0 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
+                  </svg>
+                  <span style={{ fontSize: '0.85rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {m.fileName || 'Descargar documento'}
+                  </span>
+                </a>
+              )}
+            </div>
+          )}
+          {isAgent && m.fromAi && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.45rem', fontSize: '0.68rem', fontWeight: 800, color: '#BAE6FD', background: 'rgba(0,0,0,0.25)', padding: '0.2rem 0.5rem', borderRadius: '6px' }}>
+              <span>Fidel (IA de Ventas)</span>
+            </div>
+          )}
+          {m.text && <div style={{ wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>{m.text}</div>}
+          {(m as any).isEdited && <div style={{ fontSize: '0.6rem', color: '#888', fontStyle: 'italic', marginTop: '0.2rem' }}>✏️ Editado</div>}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem' }}>
+          {isAgent && m.status === 'SENDING' && (
+            <span className={styles.rotateSpinner} style={{ display: 'inline-flex', marginRight: '0.15rem' }}>
+              <svg style={{ width: '0.65rem', height: '0.65rem', color: '#888' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
+                <circle style={{ opacity: 0.25 }} cx="12" cy="12" r="10" stroke="currentColor" />
+                <path style={{ opacity: 0.85 }} fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+            </span>
+          )}
+          {!isReadOnlySupervisor && (
+            <button
+              type="button"
+              onClick={() => onReply(m)}
+              title="Responder"
+              style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex', color: '#555' }}
+            >
+              <ReplyIcon style={{ width: '0.8rem', height: '0.8rem' }} />
+            </button>
+          )}
+          <span style={{ fontSize: '0.65rem', color: '#444', fontWeight: 700 }}>
+            {formatMessageTime(m.timestamp)}
+          </span>
+          {isAgent && renderMessageStatus(m.status)}
+        </div>
+      </div>
+    </Fragment>
+  );
+});
+
+const MessageComposer = memo(function MessageComposer({
+  canSend,
+  sending,
+  generating,
+  onOpenFilePicker,
+  onSendText,
+  onGenerateDraft,
+}: {
+  canSend: boolean;
+  sending: boolean;
+  generating: boolean;
+  onOpenFilePicker: () => void;
+  onSendText: (text: string) => Promise<boolean>;
+  onGenerateDraft: () => Promise<string | null>;
+}) {
+  const [draft, setDraft] = useState('');
+  const trimmedDraft = draft.trim();
+
+  async function submitDraft() {
+    if (!trimmedDraft || sending || !canSend) return;
+    const textToSend = trimmedDraft;
+    setDraft('');
+    const ok = await onSendText(textToSend);
+    if (!ok) {
+      setDraft(prev => prev || textToSend);
+    }
+  }
+
+  async function handleAiClick() {
+    const generated = await onGenerateDraft();
+    if (generated !== null) {
+      setDraft(generated);
+    }
+  }
+
+  return (
+    <div style={{ background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '20px', padding: '0.5rem', display: 'flex', alignItems: 'flex-end', gap: '0.5rem', boxShadow: '0 -10px 40px rgba(0,0,0,0.5)' }}>
+      <button
+        onClick={onOpenFilePicker}
+        style={{ padding: '0.75rem', color: '#666', background: 'none', border: 'none', cursor: 'pointer' }}
+        title="Adjuntar"
+        disabled={!canSend}
+      >
+        <PaperclipIcon />
+      </button>
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submitDraft(); } }}
+        placeholder={canSend ? 'Escribe un mensaje...' : 'Ventana de 24h cerrada...'}
+        disabled={!canSend}
+        style={{ flex: 1, background: 'none', border: 'none', padding: '0.75rem 0', color: 'white', outline: 'none', fontSize: '0.95rem', resize: 'none', maxHeight: '150px' }}
+      />
+      <div style={{ display: 'flex', gap: '0.4rem', padding: '0.25rem' }}>
+        <button
+          onClick={() => void handleAiClick()}
+          disabled={generating || !canSend}
+          style={{ padding: '0.75rem', borderRadius: '14px', background: 'rgba(239, 68, 68, 0.1)', color: '#EF4444', border: 'none', cursor: 'pointer', transition: 'all 0.2s', gap: '0.5rem' }}
+          title="Asistente IA"
+        >
+          {generating ? <Spinner /> : <SparklesIcon />}
+        </button>
+        <button
+          onClick={() => void submitDraft()}
+          disabled={sending || !canSend || !trimmedDraft}
+          style={{
+            width: '46px',
+            height: '46px',
+            borderRadius: '14px',
+            background: canSend && trimmedDraft ? '#EF4444' : '#1A1A1A',
+            color: 'white',
+            border: 'none',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.2s',
+            boxShadow: canSend && trimmedDraft ? '0 8px 20px rgba(239, 68, 68, 0.3)' : 'none',
+            gap: '0.5rem',
+          }}
+        >
+          {sending ? <Spinner /> : <SendIcon />}
+        </button>
+      </div>
+    </div>
+  );
+});
 
 export default function ChatPage() {
   const router = useRouter();
@@ -324,7 +770,6 @@ export default function ChatPage() {
   const [searchingMessages, setSearchingMessages] = useState(false);
   const [messageSearchError, setMessageSearchError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [replyInput, setReplyInput] = useState('');
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
   const [sending, setSending] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -726,9 +1171,9 @@ export default function ChatPage() {
     }
   }
 
-  const handleSelectConversation = (convId: string) => {
+  const handleSelectConversation = useCallback((convId: string) => {
     setSelectedId(convId);
-    const target = conversations.find(c => c.id === convId);
+    const target = conversationsRef.current.find(c => c.id === convId);
     const canRead =
       myUserRoleRef.current !== 'SALES_LEADER' ||
       target?.assignedToUserId === myUserIdRef.current;
@@ -738,20 +1183,32 @@ export default function ChatPage() {
       );
       markConversationAsRead(convId).catch(() => {});
     }
-  };
+  }, []);
 
-  async function handleSend() {
-    if (!selectedId || !replyInput.trim() || sending || !canSend || sendingRef.current) return;
-    const text = replyInput.trim();
+  const handleOpenFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleSelectReplyTarget = useCallback((m: Message) => {
+    setReplyTarget(m);
+  }, []);
+
+  const handleOpenLightbox = useCallback((url: string) => {
+    setLightboxUrl(url);
+  }, []);
+
+  const handleSendText = useCallback(async (rawText: string): Promise<boolean> => {
+    const convId = selectedIdRef.current;
+    const text = rawText.trim();
+    if (!convId || !text || !canSend || sendingRef.current) return false;
     const quoted = replyTarget;
-    setReplyInput('');
     setReplyTarget(null);
     setSending(true);
     sendingRef.current = true;
     const tempId = `temp_${Date.now()}`;
     const optimistic: Message = {
       id: tempId,
-      conversationId: selectedId,
+      conversationId: convId,
       fromUser: false,
       text,
       timestamp: Date.now(),
@@ -761,13 +1218,13 @@ export default function ChatPage() {
     setMessages(prev => [...prev, optimistic]);
     setConversations(prev =>
       prev.map(c =>
-        c.id === selectedId
+        c.id === convId
           ? { ...c, lastMessagePreview: `Tú: ${text}`, lastMessageAt: Date.now(), unreadCount: 0, isAiActive: false }
           : c
       )
     );
     try {
-      const res = await sendMessage(selectedId, text, quoted?.id);
+      const res = await sendMessage(convId, text, quoted?.id);
       setMessages(prev => {
         // Si el WS ya agregó el mensaje real, solo eliminar el temp
         if (res?.message && prev.some(m => m.id === res.message.id)) {
@@ -780,15 +1237,16 @@ export default function ChatPage() {
         // Sin respuesta válida, eliminar temp (el WS lo agregará)
         return prev.filter(m => m.id !== tempId);
       });
+      return true;
     } catch (err) {
       setMessages(prev => prev.filter(m => m.id !== tempId));
-      setReplyInput(text);
       setReplyTarget(quoted);
+      return false;
     } finally {
       setSending(false);
       sendingRef.current = false;
     }
-  }
+  }, [canSend, replyTarget]);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -935,25 +1393,19 @@ export default function ChatPage() {
     })
     .sort((a, b) => (a.displayName || a.email).localeCompare(b.displayName || b.email));
 
-  function renderStatus(status?: string) {
-    if (!status || status === 'SENDING') return null;
-    if (status === 'SENT') return <span style={{ fontSize: '0.6rem', color: '#888' }}>✓</span>;
-    if (status === 'DELIVERED') return <span style={{ fontSize: '0.6rem', color: '#888' }}>✓✓</span>;
-    if (status === 'READ') return <span style={{ fontSize: '0.6rem', color: '#60A5FA' }}>✓✓</span>;
-    if (status === 'FAILED') return <span style={{ fontSize: '0.6rem', color: '#EF4444' }}>✗</span>;
-    return null;
-  }
-
-  async function handleGenerateReply() {
-    if (!selectedId || generating) return;
+  const handleGenerateReply = useCallback(async (): Promise<string | null> => {
+    const convId = selectedIdRef.current;
+    if (!convId || generating) return null;
     setGenerating(true);
     try {
-      const res = await generateReply(selectedId);
-      setReplyInput(res.text || '');
-    } catch (err) {} finally {
+      const res = await generateReply(convId);
+      return res.text || '';
+    } catch (err) {
+      return null;
+    } finally {
       setGenerating(false);
     }
-  }
+  }, [generating]);
 
   async function handleToggleAi() {
     if (!selectedId || togglingAi) return;
@@ -1127,21 +1579,30 @@ export default function ChatPage() {
     return () => { active = false; };
   }, [debouncedSearch]);
 
-  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const normalizedSearch = useMemo(() => searchQuery.trim().toLowerCase(), [searchQuery]);
   const pendingMessageSearch = normalizedSearch.length >= 2 &&
     (debouncedSearch.toLowerCase() !== normalizedSearch || searchingMessages);
-  const messageMatches = messageSearchResult.term.toLowerCase() === normalizedSearch
-    ? messageSearchResult.matches
-    : {};
-  const filteredConversations = conversations.filter((conversation) =>
-    !normalizedSearch ||
-    conversation.phone.includes(normalizedSearch) ||
-    conversation.name?.toLowerCase().includes(normalizedSearch) ||
-    conversation.lastMessagePreview.toLowerCase().includes(normalizedSearch) ||
-    messageMatches[conversation.id] !== undefined
+  const messageMatches = useMemo(
+    () => (messageSearchResult.term.toLowerCase() === normalizedSearch
+      ? messageSearchResult.matches
+      : {}),
+    [messageSearchResult, normalizedSearch],
+  );
+  const filteredConversations = useMemo(
+    () => conversations.filter((conversation) =>
+      !normalizedSearch ||
+      conversation.phone.includes(normalizedSearch) ||
+      conversation.name?.toLowerCase().includes(normalizedSearch) ||
+      conversation.lastMessagePreview.toLowerCase().includes(normalizedSearch) ||
+      messageMatches[conversation.id] !== undefined
+    ),
+    [conversations, normalizedSearch, messageMatches],
   );
 
-  const selectedConv = conversations.find(c => c.id === selectedId);
+  const selectedConv = useMemo(
+    () => conversations.find(c => c.id === selectedId),
+    [conversations, selectedId],
+  );
   const assignedAgentObj = selectedConv?.assignedToUserId
     ? orgUsers.find(u => u.id === selectedConv.assignedToUserId)
     : null;
@@ -1382,57 +1843,15 @@ export default function ChatPage() {
             <p style={{ padding: '2rem 1rem', color: '#777', fontSize: '0.8rem', textAlign: 'center' }}>
               {searchQuery.trim().length < 2 ? 'Escribe al menos 2 caracteres para buscar mensajes.' : 'No hay contactos ni mensajes que coincidan.'}
             </p>
-          ) : filteredConversations.map(c => {
-            const isUnread = (c.unreadCount ?? 0) > 0 && selectedId !== c.id;
-            return (
-              <button 
-                key={c.id}
-                onClick={() => handleSelectConversation(c.id)}
-                style={{ 
-                  width: '100%', 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '1rem', 
-                  padding: '1rem', 
-                  borderRadius: '16px', 
-                  border: 'none', 
-                  background: selectedId === c.id ? 'rgba(239, 68, 68, 0.08)' : 'transparent',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s ease',
-                  textAlign: 'left',
-                  marginBottom: '0.25rem',
-                  position: 'relative'
-                }}
-                onMouseEnter={(e) => { if(selectedId !== c.id) e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; }}
-                onMouseLeave={(e) => { if(selectedId !== c.id) e.currentTarget.style.background = 'transparent'; }}
-              >
-                <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: selectedId === c.id ? '#EF4444' : 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: selectedId === c.id ? 'white' : '#666', transition: 'all 0.3s' }}>
-                  <PersonIcon />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem', gap: '0.35rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.95rem', color: selectedId === c.id ? 'white' : '#F2F2F2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {c.name || formatPhoneDisplay(c.phone)}
-                      </span>
-                      {c.channel === 'TIKTOK' && (
-                        <span style={{ fontSize: '0.6rem', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#F2F2F2', border: '1px solid rgba(255,255,255,0.2)', flexShrink: 0 }}>
-                          TikTok
-                        </span>
-                      )}
-                    </div>
-                    <span style={{ fontSize: '0.7rem', color: '#444', flexShrink: 0 }}>{c.lastMessageAt ? formatConversationDate(c.lastMessageAt) : ''}</span>
-                  </div>
-                  <p style={{ fontSize: '0.8rem', color: isUnread ? '#EF4444' : (selectedId === c.id ? '#999' : '#666'), margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isUnread ? 700 : 400 }}>
-                    {messageMatches[c.id] !== undefined ? `Coincidencia: ${messageMatches[c.id]}` : c.lastMessagePreview || 'Inicia una conversación'}
-                  </p>
-                </div>
-                {isUnread && (
-                  <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#EF4444', position: 'absolute', right: '1.25rem', top: '50%', transform: 'translateY(-50%)', boxShadow: '0 0 10px #EF4444' }}></div>
-                )}
-              </button>
-            );
-          })}
+          ) : filteredConversations.map(c => (
+            <ConversationListItem
+              key={c.id}
+              conversation={c}
+              isSelected={selectedId === c.id}
+              matchSnippet={messageMatches[c.id]}
+              onSelect={handleSelectConversation}
+            />
+          ))}
         </div>
       </aside>
 
@@ -1636,269 +2055,16 @@ export default function ChatPage() {
                   {messages.map((m, index) => {
                     const previousMessage = messages[index - 1];
                     const startsNewDay = !previousMessage || !isSameLocalDay(m.timestamp, previousMessage.timestamp);
-                    const isAgent = !m.fromUser;
-                    const hasMedia = !!m.mediaUrl;
-                    const isImage = m.type === 'IMAGE';
-                    const isVideo = m.type === 'VIDEO';
-                    const isAudio = m.type === 'AUDIO';
-                    const isDocument = m.type === 'DOCUMENT';
-                    const isSticker = isImage && m.mimeType?.toLowerCase() === 'image/webp';
-                    // WhatsApp le da a los mensajes con foto/video y anuncios un ancho de "tarjeta" fijo
-                    // (el contenido se adapta a ese ancho), a diferencia del texto que se ajusta
-                    // libremente al contenido. Sin esto, un video o anuncio se estira demasiado horizontalmente.
-                    const isMediaCard = ((isImage || isVideo) && !isSticker) || !!m.referral;
-
                     return (
-                      <Fragment key={m.id}>
-                        {startsNewDay && (
-                          <div style={{ alignSelf: 'center', background: 'rgba(255,255,255,0.03)', padding: '0.4rem 1rem', borderRadius: '20px', fontSize: '0.7rem', color: '#444', fontWeight: 700, textTransform: 'uppercase' }}>
-                            {dayLabel(m.timestamp)}
-                          </div>
-                        )}
-                        <div id={`msg-${m.id}`} style={{ display: 'flex', flexDirection: 'column', alignItems: isAgent ? 'flex-end' : 'flex-start', maxWidth: '75%', width: isMediaCard ? 'min(320px, 100%)' : undefined, alignSelf: isAgent ? 'flex-end' : 'flex-start' }}>
-                        <div style={{
-                          width: isMediaCard ? '100%' : undefined,
-                          padding: (isImage || isVideo) && !m.text ? '0' : '1rem 1.25rem',
-                          borderRadius: isAgent ? '20px 20px 4px 20px' : '20px 20px 20px 4px',
-                          background: isSticker
-                            ? 'transparent'
-                            : (isImage || isVideo) && !m.text
-                              ? 'transparent'
-                              : isAgent
-                                ? (m.fromAi ? 'linear-gradient(135deg, #0284C7 0%, #0369A1 100%)' : 'linear-gradient(135deg, #EF4444 0%, #991B1B 100%)')
-                                : '#1A1A1A',
-                          color: 'white',
-                          fontSize: '0.95rem',
-                          lineHeight: '1.5',
-                          boxShadow: isSticker || ((isImage || isVideo) && !m.text) ? 'none' : isAgent ? (m.fromAi ? '0 10px 25px rgba(2, 132, 199, 0.25)' : '0 10px 25px rgba(239, 68, 68, 0.15)') : 'none',
-                          border: isSticker || ((isImage || isVideo) && !m.text) ? 'none' : isAgent ? 'none' : '1px solid rgba(255,255,255,0.05)',
-                          overflow: 'hidden'
-                        }}>
-                          {m.referral && (
-                            <div
-                              style={{
-                                background: 'rgba(0,0,0,0.35)',
-                                border: '1px solid rgba(239, 68, 68, 0.4)',
-                                borderLeft: '4px solid #EF4444',
-                                borderRadius: '10px',
-                                padding: '0.65rem 0.85rem',
-                                marginBottom: '0.75rem',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.35rem',
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#EF4444', fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                  <MegaphoneIcon style={{ width: '0.8rem', height: '0.8rem' }} />
-                                  <span>
-                                    {m.referral.source_url?.toLowerCase().includes('instagram') ? 'Anuncio de Instagram' : 'Anuncio de Facebook'}
-                                  </span>
-                                </div>
-                                {getAdUrl(m.referral) && (
-                                  <a
-                                    href={getAdUrl(m.referral)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    style={{
-                                      fontSize: '0.68rem',
-                                      color: 'rgba(255,255,255,0.75)',
-                                      textDecoration: 'none',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '0.25rem',
-                                      background: 'rgba(255,255,255,0.08)',
-                                      padding: '0.2rem 0.45rem',
-                                      borderRadius: '6px',
-                                      fontWeight: 600,
-                                    }}
-                                  >
-                                    <span>Ver anuncio</span>
-                                    <svg style={{ width: '0.65rem', height: '0.65rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                                      <polyline points="15 3 21 3 21 9" />
-                                      <line x1="10" y1="14" x2="21" y2="3" />
-                                    </svg>
-                                  </a>
-                                )}
-                              </div>
-                              {(m.referral.image_url || m.referral.thumbnail_url || m.referral.video_url) && (
-                                <div style={{ borderRadius: '8px', overflow: 'hidden', maxHeight: '160px', marginTop: '0.2rem' }}>
-                                  <img
-                                    src={m.referral.image_url || m.referral.thumbnail_url || m.referral.video_url}
-                                    alt={m.referral.headline || "Anuncio"}
-                                    style={{ width: '100%', height: 'auto', maxHeight: '160px', objectFit: 'cover', display: 'block' }}
-                                    onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none'; }}
-                                  />
-                                </div>
-                              )}
-                              {(() => {
-                                const welcomeText = typeof m.referral.welcome_message === 'string'
-                                  ? m.referral.welcome_message
-                                  : m.referral.welcome_message?.text;
-                                return welcomeText ? (
-                                  <div style={{
-                                    background: 'rgba(255, 255, 255, 0.05)',
-                                    borderRadius: '8px',
-                                    padding: '0.45rem 0.65rem',
-                                    border: '1px dashed rgba(255, 255, 255, 0.12)',
-                                  }}>
-                                    <div style={{ fontSize: '0.65rem', color: '#EF4444', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.2rem' }}>
-                                      Saludo automático
-                                    </div>
-                                    <div style={{ fontSize: '0.82rem', color: 'rgba(255, 255, 255, 0.95)', lineHeight: '1.4' }}>
-                                      {welcomeText}
-                                    </div>
-                                  </div>
-                                ) : null;
-                              })()}
-                              {m.referral.headline && (
-                                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'white', lineHeight: '1.3' }}>
-                                  {m.referral.headline}
-                                </div>
-                              )}
-                              {m.referral.body && (
-                                <div style={{ fontSize: '0.75rem', color: 'rgba(255, 255, 255, 0.72)', lineHeight: '1.35' }}>
-                                  {m.referral.body}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                          {m.replyTo && (
-                            <div
-                              onClick={() => document.getElementById(`msg-${m.replyTo!.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                              style={{
-                                display: 'flex', flexDirection: 'column', gap: '0.15rem',
-                                background: 'rgba(0,0,0,0.18)', borderLeft: '3px solid rgba(255,255,255,0.6)',
-                                borderRadius: '8px', padding: '0.4rem 0.6rem', marginBottom: '0.6rem', cursor: 'pointer',
-                              }}
-                            >
-                              <span style={{ fontSize: '0.7rem', fontWeight: 800, color: 'rgba(255,255,255,0.85)' }}>
-                                {m.replyTo.fromUser ? (selectedConv?.name || 'Contacto') : 'Tú'}
-                              </span>
-                              <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {m.replyTo.text || (m.replyTo.type && m.replyTo.type !== 'TEXT' ? `📎 ${m.replyTo.type}` : '')}
-                              </span>
-                            </div>
-                          )}
-                          {!m.replyTo && m.isReply && (
-                            <div
-                              style={{
-                                display: 'flex', alignItems: 'center', gap: '0.35rem',
-                                background: 'rgba(0,0,0,0.18)', borderLeft: '3px solid rgba(255,255,255,0.35)',
-                                borderRadius: '8px', padding: '0.4rem 0.6rem', marginBottom: '0.6rem',
-                              }}
-                            >
-                              <ReplyIcon style={{ width: '0.7rem', height: '0.7rem', color: 'rgba(255,255,255,0.5)' }} />
-                              <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)', fontStyle: 'italic' }}>
-                                Respondiendo a un mensaje no disponible
-                              </span>
-                            </div>
-                          )}
-                          {hasMedia && (
-                            <div style={{ marginBottom: m.text ? '0.75rem' : '0' }}>
-                              {isImage && (
-                                <img
-                                  src={m.mediaUrl!}
-                                  alt={m.fileName || "Imagen"}
-                                  onClick={() => setLightboxUrl(m.mediaUrl!)}
-                                  style={isSticker ? {
-                                    maxWidth: '120px',
-                                    maxHeight: '120px',
-                                    borderRadius: '0',
-                                    display: 'block',
-                                    objectFit: 'contain',
-                                    cursor: 'zoom-in'
-                                  } : {
-                                    width: '100%',
-                                    height: 'auto',
-                                    maxHeight: '420px',
-                                    borderRadius: '16px',
-                                    display: 'block',
-                                    objectFit: 'cover',
-                                    cursor: 'zoom-in'
-                                  }}
-                                />
-                              )}
-                              {isVideo && (
-                                <video
-                                  src={m.mediaUrl!}
-                                  controls
-                                  style={{
-                                    width: '100%',
-                                    height: 'auto',
-                                    maxHeight: '420px',
-                                    borderRadius: '16px',
-                                    display: 'block',
-                                    objectFit: 'cover',
-                                  }}
-                                />
-                              )}
-                              {isAudio && (
-                                <AudioPlayer src={m.mediaUrl!} isAgent={isAgent} />
-                              )}
-                              {isDocument && (
-                                <a 
-                                  href={`${m.mediaUrl!}${m.mediaUrl!.includes('?') ? '&' : '?'}download=${encodeURIComponent(m.fileName || 'documento')}`}
-                                  download={m.fileName || 'documento'}
-                                  rel="noopener noreferrer" 
-                                  style={{ 
-                                    display: 'flex', 
-                                    alignItems: 'center', 
-                                    gap: '0.75rem', 
-                                    color: isAgent ? '#FFF' : '#EF4444', 
-                                    textDecoration: 'none', 
-                                    background: 'rgba(255,255,255,0.06)',
-                                    padding: '0.75rem 1rem',
-                                    borderRadius: '12px',
-                                    border: '1px solid rgba(255,255,255,0.1)'
-                                  }}
-                                >
-                                  <svg style={{ width: '1.5rem', height: '1.5rem', flexShrink: 0 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
-                                  </svg>
-                                  <span style={{ fontSize: '0.85rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {m.fileName || "Descargar documento"}
-                                  </span>
-                                </a>
-                              )}
-                            </div>
-                          )}
-                          {isAgent && m.fromAi && (
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.45rem', fontSize: '0.68rem', fontWeight: 800, color: '#BAE6FD', background: 'rgba(0,0,0,0.25)', padding: '0.2rem 0.5rem', borderRadius: '6px' }}>
-                              <span>Fidel (IA de Ventas)</span>
-                            </div>
-                          )}
-                          {m.text && <div style={{ wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>{m.text}</div>}
-                          {(m as any).isEdited && <div style={{ fontSize: '0.6rem', color: '#888', fontStyle: 'italic', marginTop: '0.2rem' }}>✏️ Editado</div>}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem' }}>
-                          {isAgent && m.status === 'SENDING' && (
-                            <span className={styles.rotateSpinner} style={{ display: 'inline-flex', marginRight: '0.15rem' }}>
-                              <svg style={{ width: '0.65rem', height: '0.65rem', color: '#888' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4">
-                                <circle style={{ opacity: 0.25 }} cx="12" cy="12" r="10" stroke="currentColor" />
-                                <path style={{ opacity: 0.85 }} fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                              </svg>
-                            </span>
-                          )}
-                          {!isReadOnlySupervisor && (
-                            <button
-                              type="button"
-                              onClick={() => setReplyTarget(m)}
-                              title="Responder"
-                              style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex', color: '#555' }}
-                            >
-                              <ReplyIcon style={{ width: '0.8rem', height: '0.8rem' }} />
-                            </button>
-                          )}
-                          <span style={{ fontSize: '0.65rem', color: '#444', fontWeight: 700 }}>
-                            {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                          {isAgent && renderStatus(m.status)}
-                        </div>
-                        </div>
-                      </Fragment>
+                      <MessageBubble
+                        key={m.id}
+                        message={m}
+                        startsNewDay={startsNewDay}
+                        contactName={selectedConv?.name}
+                        isReadOnlySupervisor={isReadOnlySupervisor}
+                        onReply={handleSelectReplyTarget}
+                        onOpenLightbox={handleOpenLightbox}
+                      />
                     );
                   })}
                 </>
@@ -1967,61 +2133,20 @@ export default function ChatPage() {
                       </button>
                     </div>
                   )}
-                  <div style={{ background: '#0D0D0D', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '20px', padding: '0.5rem', display: 'flex', alignItems: 'flex-end', gap: '0.5rem', boxShadow: '0 -10px 40px rgba(0,0,0,0.5)' }}>
-                    <button 
-                      onClick={() => fileInputRef.current?.click()}
-                      style={{ padding: '0.75rem', color: '#666', background: 'none', border: 'none', cursor: 'pointer' }} 
-                      title="Adjuntar"
-                      disabled={!canSend}
-                    >
-                      <PaperclipIcon />
-                    </button>
-                    <input 
-                      type="file" 
-                      ref={fileInputRef} 
-                      onChange={handleFileSelect} 
-                      style={{ display: 'none' }} 
-                    />
-                    <textarea 
-                      value={replyInput}
-                      onChange={(e) => setReplyInput(e.target.value)}
-                      onKeyDown={(e) => { if(e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-                      placeholder={canSend ? "Escribe un mensaje..." : "Ventana de 24h cerrada..."}
-                      disabled={!canSend}
-                      style={{ flex: 1, background: 'none', border: 'none', padding: '0.75rem 0', color: 'white', outline: 'none', fontSize: '0.95rem', resize: 'none', maxHeight: '150px' }}
-                    />
-                    <div style={{ display: 'flex', gap: '0.4rem', padding: '0.25rem' }}>
-                      <button 
-                        onClick={handleGenerateReply}
-                        disabled={generating || !canSend}
-                        style={{ padding: '0.75rem', borderRadius: '14px', background: 'rgba(239, 68, 68, 0.1)', color: '#EF4444', border: 'none', cursor: 'pointer', transition: 'all 0.2s', gap: '0.5rem' }}
-                        title="Asistente IA"
-                      >
-                        {generating ? <Spinner /> : <SparklesIcon />}
-                      </button>
-                      <button 
-                        onClick={handleSend}
-                        disabled={sending || !canSend || !replyInput.trim()}
-                        style={{ 
-                          width: '46px', 
-                          height: '46px', 
-                          borderRadius: '14px', 
-                          background: canSend && replyInput.trim() ? '#EF4444' : '#1A1A1A', 
-                          color: 'white', 
-                          border: 'none', 
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          transition: 'all 0.2s',
-                          boxShadow: canSend && replyInput.trim() ? '0 8px 20px rgba(239, 68, 68, 0.3)' : 'none',
-                          gap: '0.5rem'
-                        }}
-                      >
-                        {sending ? <Spinner /> : <SendIcon />}
-                      </button>
-                    </div>
-                  </div>
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileSelect}
+                    style={{ display: 'none' }}
+                  />
+                  <MessageComposer
+                    canSend={canSend}
+                    sending={sending}
+                    generating={generating}
+                    onOpenFilePicker={handleOpenFilePicker}
+                    onSendText={handleSendText}
+                    onGenerateDraft={handleGenerateReply}
+                  />
                 </>
               )}
             </footer>
@@ -2347,7 +2472,7 @@ export default function ChatPage() {
                             <span>{exec.tool || exec.toolName || 'Tool MCP'}</span>
                           </span>
                           <span style={{ fontSize: '0.62rem', color: '#94A3B8' }}>
-                            {exec.timestamp ? new Date(exec.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Reciente'}
+                            {exec.timestamp ? formatMessageTime(exec.timestamp) : 'Reciente'}
                           </span>
                         </div>
                         {exec.output && (
