@@ -58,8 +58,13 @@ export interface ResolvedWhatsappCreds {
 
 @Injectable()
 export class WhatsAppService {
+  private static readonly CREDS_CACHE_TTL_MS = 60_000;
   private readonly baseUrl = 'https://graph.facebook.com/v18.0';
   private readonly logger = new Logger(WhatsAppService.name);
+  private readonly credsCache = new Map<
+    string,
+    { creds: ResolvedWhatsappCreds; expiresAt: number }
+  >();
 
   constructor(
     private readonly config: ConfigService,
@@ -68,7 +73,20 @@ export class WhatsAppService {
     private readonly crypto: SecretsCryptoService,
   ) {}
 
+  invalidateCredentialsCache(organizationId?: string): void {
+    if (organizationId) {
+      this.credsCache.delete(organizationId);
+    } else {
+      this.credsCache.clear();
+    }
+  }
+
   async resolveCredentials(organizationId: string): Promise<ResolvedWhatsappCreds> {
+    const cached = this.credsCache.get(organizationId);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.creds;
+    }
+
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       include: { credentials: true },
@@ -105,7 +123,12 @@ export class WhatsAppService {
         'WhatsApp no configurado: token o phone number ID (integraciones o .env).',
       );
     }
-    return { accessToken, phoneNumberId, businessAccountId };
+    const creds: ResolvedWhatsappCreds = { accessToken, phoneNumberId, businessAccountId };
+    this.credsCache.set(organizationId, {
+      creds,
+      expiresAt: Date.now() + WhatsAppService.CREDS_CACHE_TTL_MS,
+    });
+    return creds;
   }
 
   async sendTextMessage(

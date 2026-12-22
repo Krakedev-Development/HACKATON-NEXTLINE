@@ -17,6 +17,9 @@ const DEFAULT_FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash';
 
 @Injectable()
 export class SettingsService {
+  private static readonly DAILY_LIMIT_CACHE_TTL_MS = 60_000;
+  private readonly dailyLimitCache = new Map<string, { limit: number; expiresAt: number }>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
@@ -71,11 +74,21 @@ export class SettingsService {
 
   async setWhatsappTier(organizationId: string, tier: WhatsappTier): Promise<void> {
     await this.setOrgSetting(organizationId, 'whatsapp_tier', tier);
+    this.dailyLimitCache.delete(organizationId);
   }
 
   async getDailyLimit(organizationId: string): Promise<number> {
+    const cached = this.dailyLimitCache.get(organizationId);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.limit;
+    }
     const tier = await this.getWhatsappTier(organizationId);
-    return TIER_DAILY_LIMITS[tier];
+    const limit = TIER_DAILY_LIMITS[tier];
+    this.dailyLimitCache.set(organizationId, {
+      limit,
+      expiresAt: Date.now() + SettingsService.DAILY_LIMIT_CACHE_TTL_MS,
+    });
+    return limit;
   }
 
   async getDailyConversationCount(organizationId: string): Promise<number> {
