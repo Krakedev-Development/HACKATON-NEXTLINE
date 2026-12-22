@@ -566,19 +566,40 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     return c?.lastUserMessageAt ?? null;
   }
 
-  private async assertCanSendAndGetConversation(organizationId: string, conversationId: string) {
+  private async assertCanSendAndGetConversation(
+    organizationId: string,
+    conversationId: string,
+    options?: {
+      userId?: string;
+      userRole?: string;
+      skipDailyLimit?: boolean;
+    },
+  ) {
     const conv = await this.prisma.conversation.findFirst({
       where: { id: conversationId, contact: { organizationId } },
       include: { contact: true },
     });
-    if (!conv) throw new BadRequestException('Conversación no encontrada');
+    if (!conv) {
+      throw options?.userRole
+        ? new NotFoundException('Conversación no encontrada')
+        : new BadRequestException('Conversación no encontrada');
+    }
+    if (
+      (options?.userRole === 'AGENT' || options?.userRole === 'SALES_LEADER') &&
+      options.userId &&
+      conv.assignedToUserId !== options.userId
+    ) {
+      throw new ForbiddenException('Solo puedes enviar mensajes o modificar chats asignados a ti');
+    }
     const isSandbox = this.config.get<string>('WHATSAPP_SANDBOX', 'true') === 'true';
     if (conv.channel !== ChannelType.TIKTOK && isSandbox && !conv.contact.isSandboxAuthorized) {
       throw new ForbiddenException(
         'Este número no está autorizado en Meta (sandbox). Agrégalo en Contactos y márcalo como autorizado.',
       );
     }
-    await this.settings.checkDailyLimitOrThrow(conversationId, organizationId);
+    if (!options?.skipDailyLimit) {
+      await this.settings.checkDailyLimitOrThrow(conversationId, organizationId);
+    }
     return conv;
   }
 
@@ -586,41 +607,57 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     organizationId: string,
     contactId: string,
     conversationId: string,
+    knownContactCampaignId?: string | null,
+    knownConvCampaignId?: string | null,
   ): Promise<void> {
     const activeCampaign = await this.prisma.campaign.findFirst({
       where: { organizationId, isActive: true },
+      select: { id: true },
     });
     if (!activeCampaign) return;
 
-    await this.prisma.contact.update({
-      where: { id: contactId },
-      data: { campaignId: activeCampaign.id },
-    });
-
-    const conv = await this.prisma.conversation.findUnique({
-      where: { id: conversationId },
-      select: { campaignId: true },
-    });
-    if (conv && conv.campaignId !== activeCampaign.id) {
-      await this.prisma.conversation.update({
-        where: { id: conversationId },
-        data: { campaignId: activeCampaign.id },
-      });
+    if (
+      knownContactCampaignId === activeCampaign.id &&
+      knownConvCampaignId === activeCampaign.id
+    ) {
+      return;
     }
 
-    await this.prisma.campaignContact.upsert({
-      where: {
-        campaignId_contactId: {
+    const ops: Array<Promise<unknown>> = [
+      this.prisma.campaignContact.upsert({
+        where: {
+          campaignId_contactId: {
+            campaignId: activeCampaign.id,
+            contactId,
+          },
+        },
+        create: {
           campaignId: activeCampaign.id,
           contactId,
         },
-      },
-      create: {
-        campaignId: activeCampaign.id,
-        contactId,
-      },
-      update: {},
-    });
+        update: {},
+      }),
+    ];
+
+    if (knownContactCampaignId !== activeCampaign.id) {
+      ops.push(
+        this.prisma.contact.update({
+          where: { id: contactId },
+          data: { campaignId: activeCampaign.id },
+        }),
+      );
+    }
+
+    if (knownConvCampaignId !== activeCampaign.id) {
+      ops.push(
+        this.prisma.conversation.update({
+          where: { id: conversationId },
+          data: { campaignId: activeCampaign.id },
+        }),
+      );
+    }
+
+    await Promise.all(ops);
   }
 
   async sendMessage(params: {
@@ -633,33 +670,37 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     replyToId?: string;
     isBroadcast?: boolean;
   }): Promise<Message> {
-    if (params.userRole) {
-      await this.assertCanWriteConversation(
-        params.conversationId,
-        params.organizationId,
-        params.sentByUserId ?? undefined,
-        params.userRole,
-      );
-    }
-    const conv = await this.assertCanSendAndGetConversation(params.organizationId, params.conversationId);
+    const conv = await this.assertCanSendAndGetConversation(
+      params.organizationId,
+      params.conversationId,
+      {
+        userId: params.sentByUserId ?? undefined,
+        userRole: params.userRole,
+        skipDailyLimit: true,
+      },
+    );
     const lastUserMessageAt = conv.lastUserMessageAt ? new Date(conv.lastUserMessageAt) : null;
+
+    const [, quoted] = await Promise.all([
+      this.settings.checkDailyLimitOrThrow(params.conversationId, params.organizationId),
+      params.replyToId
+        ? this.prisma.message.findFirst({
+            where: { id: params.replyToId, conversationId: params.conversationId },
+          })
+        : Promise.resolve(null),
+    ]);
 
     let replyToSnapshot: Message['replyTo'];
     let replyToWamid: string | undefined;
-    if (params.replyToId) {
-      const quoted = await this.prisma.message.findFirst({
-        where: { id: params.replyToId, conversationId: params.conversationId },
-      });
-      if (quoted) {
-        replyToWamid = quoted.whatsappMessageId;
-        replyToSnapshot = {
-          id: quoted.id,
-          text: quoted.body,
-          fromUser: quoted.direction === MessageDirection.IN,
-          type: quoted.type,
-          mediaUrl: quoted.mediaUrl,
-        };
-      }
+    if (quoted) {
+      replyToWamid = quoted.whatsappMessageId;
+      replyToSnapshot = {
+        id: quoted.id,
+        text: quoted.body,
+        fromUser: quoted.direction === MessageDirection.IN,
+        type: quoted.type,
+        mediaUrl: quoted.mediaUrl,
+      };
     }
 
     const { messageId } =
@@ -676,28 +717,36 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
             replyToWamid,
           });
     const now = new Date();
-    const created = await this.prisma.message.create({
-      data: {
-        conversationId: params.conversationId,
-        channel: conv.channel,
-        direction: MessageDirection.OUT,
-        type: MessageType.TEXT,
-        status: MessageStatus.SENT,
-        body: params.text,
-        whatsappMessageId: messageId,
-        whatsappTimestamp: now,
-        fromAi: params.fromAi ?? false,
-        sentByUserId: params.sentByUserId ?? null,
-        replyToId: replyToSnapshot?.id,
-      },
-    });
-
-    if (!params.fromAi && !params.isBroadcast) {
+    const shouldDeactivateAi = !params.fromAi && !params.isBroadcast;
+    if (shouldDeactivateAi) {
       this.cancelFidelAutoReply(params.conversationId);
-      await this.prisma.conversation.update({
-        where: { id: params.conversationId },
-        data: { isAiActive: false },
-      });
+    }
+
+    const [created] = await Promise.all([
+      this.prisma.message.create({
+        data: {
+          conversationId: params.conversationId,
+          channel: conv.channel,
+          direction: MessageDirection.OUT,
+          type: MessageType.TEXT,
+          status: MessageStatus.SENT,
+          body: params.text,
+          whatsappMessageId: messageId,
+          whatsappTimestamp: now,
+          fromAi: params.fromAi ?? false,
+          sentByUserId: params.sentByUserId ?? null,
+          replyToId: replyToSnapshot?.id,
+        },
+      }),
+      shouldDeactivateAi && conv.isAiActive
+        ? this.prisma.conversation.update({
+            where: { id: params.conversationId },
+            data: { isAiActive: false },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (shouldDeactivateAi) {
       void this.fidelMcp.setSessionStatus(params.conversationId, 'HUMAN_ACTIVE');
       this.chatGateway.server?.to(`org:${params.organizationId}`)?.emit('conversation_ai_status_updated', {
         conversationId: params.conversationId,
@@ -719,7 +768,17 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     this.chatGateway.emitNewMessage(params.organizationId, params.conversationId, msg, {
       broadcastSilentOrg: Boolean(params.isBroadcast),
     });
-    await this.ensureCampaignAssignment(params.organizationId, conv.contact.id, params.conversationId);
+    void this.ensureCampaignAssignment(
+      params.organizationId,
+      conv.contact.id,
+      params.conversationId,
+      conv.contact.campaignId,
+      conv.campaignId,
+    ).catch((err) => {
+      this.logger.warn(
+        `No se pudo actualizar atribución de campaña en conv=${params.conversationId}: ${err?.message || err}`,
+      );
+    });
     return msg;
   }
 
@@ -787,7 +846,17 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       status: created.status,
     };
     this.chatGateway.emitNewMessage(params.organizationId, params.conversationId, msg);
-    await this.ensureCampaignAssignment(params.organizationId, conv.contact.id, params.conversationId);
+    void this.ensureCampaignAssignment(
+      params.organizationId,
+      conv.contact.id,
+      params.conversationId,
+      conv.contact.campaignId,
+      conv.campaignId,
+    ).catch((err) => {
+      this.logger.warn(
+        `No se pudo actualizar atribución de campaña en conv=${params.conversationId}: ${err?.message || err}`,
+      );
+    });
     return msg;
   }
 
@@ -799,15 +868,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     sentByUserId?: string | null;
     userRole?: string;
   }): Promise<Message> {
-    if (params.userRole) {
-      await this.assertCanWriteConversation(
-        params.conversationId,
-        params.organizationId,
-        params.sentByUserId ?? undefined,
-        params.userRole,
-      );
-    }
-    const conv = await this.assertCanSendAndGetConversation(params.organizationId, params.conversationId);
+    const conv = await this.assertCanSendAndGetConversation(
+      params.organizationId,
+      params.conversationId,
+      {
+        userId: params.sentByUserId ?? undefined,
+        userRole: params.userRole,
+      },
+    );
 
     const { buffer, mimetype, transcoded } = await ensureWhatsAppCompatibleVideo(
       params.file.buffer,
@@ -880,7 +948,17 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     };
 
     this.chatGateway.emitNewMessage(params.organizationId, params.conversationId, msg);
-    await this.ensureCampaignAssignment(params.organizationId, conv.contact.id, params.conversationId);
+    void this.ensureCampaignAssignment(
+      params.organizationId,
+      conv.contact.id,
+      params.conversationId,
+      conv.contact.campaignId,
+      conv.campaignId,
+    ).catch((err) => {
+      this.logger.warn(
+        `No se pudo actualizar atribución de campaña en conv=${params.conversationId}: ${err?.message || err}`,
+      );
+    });
     return msg;
   }
 

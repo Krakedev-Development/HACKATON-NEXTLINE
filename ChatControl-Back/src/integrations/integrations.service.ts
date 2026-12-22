@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SecretsCryptoService } from '../common/secrets-crypto.service';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 
 const DEFAULT_ASSIGNMENT_SECURITY_KEY = 'NX-7k9P#mQ4vL2$xR8';
 
@@ -37,6 +38,7 @@ export class IntegrationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: SecretsCryptoService,
+    private readonly whatsapp: WhatsAppService,
   ) {}
 
   async getStatus(organizationId: string): Promise<IntegrationStatusDto> {
@@ -136,6 +138,7 @@ export class IntegrationsService {
       });
     }
 
+    this.whatsapp.invalidateCredentialsCache(organizationId);
     return this.getStatus(organizationId);
   }
 
