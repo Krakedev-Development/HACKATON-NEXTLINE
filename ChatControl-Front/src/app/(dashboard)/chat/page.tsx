@@ -330,11 +330,13 @@ const ConversationListItem = memo(function ConversationListItem({
   conversation: c,
   isSelected,
   matchSnippet,
+  assignedAgentBadge,
   onSelect,
 }: {
   conversation: Conversation;
   isSelected: boolean;
   matchSnippet?: string;
+  assignedAgentBadge?: string;
   onSelect: (id: string) => void;
 }) {
   const isUnread = (c.unreadCount ?? 0) > 0 && !isSelected;
@@ -379,6 +381,33 @@ const ConversationListItem = memo(function ConversationListItem({
         <p style={{ fontSize: '0.8rem', color: isUnread ? '#EF4444' : (isSelected ? '#999' : '#666'), margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isUnread ? 700 : 400 }}>
           {matchSnippet !== undefined ? `Coincidencia: ${matchSnippet}` : c.lastMessagePreview || 'Inicia una conversación'}
         </p>
+        {assignedAgentBadge && (
+          <div style={{ marginTop: '0.3rem', display: 'flex', alignItems: 'center' }}>
+            <span
+              style={{
+                fontSize: '0.62rem',
+                fontWeight: 700,
+                padding: '0.12rem 0.45rem',
+                borderRadius: '6px',
+                background:
+                  assignedAgentBadge === 'Sin asignar'
+                    ? 'rgba(148, 163, 184, 0.1)'
+                    : 'rgba(245, 158, 11, 0.12)',
+                color: assignedAgentBadge === 'Sin asignar' ? '#94A3B8' : '#FBBF24',
+                border:
+                  assignedAgentBadge === 'Sin asignar'
+                    ? '1px solid rgba(148, 163, 184, 0.2)'
+                    : '1px solid rgba(245, 158, 11, 0.25)',
+                maxWidth: '100%',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {assignedAgentBadge === 'Sin asignar' ? 'Sin asignar' : `Asesor: ${assignedAgentBadge}`}
+            </span>
+          </div>
+        )}
       </div>
       {isUnread && (
         <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#EF4444', position: 'absolute', right: '1.25rem', top: '50%', transform: 'translateY(-50%)', boxShadow: '0 0 10px #EF4444' }}></div>
@@ -799,6 +828,7 @@ export default function ChatPage() {
   const [reassignReason, setReassignReason] = useState('');
   const [reassignError, setReassignError] = useState('');
   const [assigning, setAssigning] = useState(false);
+  const [leaderInboxTab, setLeaderInboxTab] = useState<'mine' | 'team'>('mine');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -1588,7 +1618,25 @@ export default function ChatPage() {
       : {}),
     [messageSearchResult, normalizedSearch],
   );
-  const filteredConversations = useMemo(
+  const orgUsersById = useMemo(
+    () => new Map(orgUsers.map((u) => [u.id, u])),
+    [orgUsers],
+  );
+  const isMineForLeader = useCallback(
+    (c: Conversation) => {
+      if (!c.assignedToUserId) return false;
+      if (currentUserId != null && c.assignedToUserId === currentUserId) return true;
+      if (currentUserEmail != null) {
+        const owner = orgUsersById.get(c.assignedToUserId);
+        if (owner?.email && owner.email.toLowerCase() === currentUserEmail.toLowerCase()) {
+          return true;
+        }
+      }
+      return false;
+    },
+    [currentUserId, currentUserEmail, orgUsersById],
+  );
+  const searchFilteredConversations = useMemo(
     () => conversations.filter((conversation) =>
       !normalizedSearch ||
       conversation.phone.includes(normalizedSearch) ||
@@ -1597,6 +1645,35 @@ export default function ChatPage() {
       messageMatches[conversation.id] !== undefined
     ),
     [conversations, normalizedSearch, messageMatches],
+  );
+  const leaderTabCounts = useMemo(() => {
+    if (userRole !== 'SALES_LEADER') {
+      return { mineTotal: 0, teamTotal: 0, mineUnread: 0 };
+    }
+    let mineTotal = 0;
+    let teamTotal = 0;
+    let mineUnread = 0;
+    for (const c of searchFilteredConversations) {
+      if (isMineForLeader(c)) {
+        mineTotal += 1;
+        if ((c.unreadCount ?? 0) > 0 && c.id !== selectedId) {
+          mineUnread += 1;
+        }
+      } else {
+        teamTotal += 1;
+      }
+    }
+    return { mineTotal, teamTotal, mineUnread };
+  }, [userRole, searchFilteredConversations, isMineForLeader, selectedId]);
+  const filteredConversations = useMemo(
+    () => (
+      userRole === 'SALES_LEADER'
+        ? searchFilteredConversations.filter((c) =>
+            leaderInboxTab === 'mine' ? isMineForLeader(c) : !isMineForLeader(c),
+          )
+        : searchFilteredConversations
+    ),
+    [userRole, searchFilteredConversations, leaderInboxTab, isMineForLeader],
   );
 
   const selectedConv = useMemo(
@@ -1827,6 +1904,97 @@ export default function ChatPage() {
           </div>
           {pendingMessageSearch && <p style={{ color: '#888', fontSize: '0.7rem', marginTop: 8 }}>Buscando en mensajes...</p>}
           {searchQuery.trim().length >= 2 && messageSearchError && <p style={{ color: '#EF4444', fontSize: '0.7rem', marginTop: 8 }}>No se pudo buscar en los mensajes. Inténtalo de nuevo.</p>}
+          {userRole === 'SALES_LEADER' && (
+            <div
+              style={{
+                marginTop: '0.75rem',
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '0.35rem',
+                padding: '0.25rem',
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.06)',
+                borderRadius: '12px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setLeaderInboxTab('mine')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.35rem',
+                  padding: '0.5rem 0.45rem',
+                  borderRadius: '9px',
+                  border: leaderInboxTab === 'mine' ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid transparent',
+                  background: leaderInboxTab === 'mine' ? 'rgba(239, 68, 68, 0.16)' : 'transparent',
+                  color: leaderInboxTab === 'mine' ? '#FCA5A5' : '#8C8C8C',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                  position: 'relative',
+                }}
+              >
+                <span>Mis Leads</span>
+                <span
+                  style={{
+                    fontSize: '0.62rem',
+                    padding: '0.05rem 0.38rem',
+                    borderRadius: '999px',
+                    background: leaderInboxTab === 'mine' ? 'rgba(239, 68, 68, 0.28)' : 'rgba(255,255,255,0.08)',
+                    color: leaderInboxTab === 'mine' ? '#FFFFFF' : '#94A3B8',
+                  }}
+                >
+                  {leaderTabCounts.mineTotal}
+                </span>
+                {leaderTabCounts.mineUnread > 0 && (
+                  <span
+                    style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '50%',
+                      background: '#EF4444',
+                      boxShadow: '0 0 6px #EF4444',
+                    }}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeaderInboxTab('team')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.35rem',
+                  padding: '0.5rem 0.45rem',
+                  borderRadius: '9px',
+                  border: leaderInboxTab === 'team' ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid transparent',
+                  background: leaderInboxTab === 'team' ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
+                  color: leaderInboxTab === 'team' ? '#FBBF24' : '#8C8C8C',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <span>Auditoría Equipo</span>
+                <span
+                  style={{
+                    fontSize: '0.62rem',
+                    padding: '0.05rem 0.38rem',
+                    borderRadius: '999px',
+                    background: leaderInboxTab === 'team' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.08)',
+                    color: leaderInboxTab === 'team' ? '#FEF3C7' : '#94A3B8',
+                  }}
+                >
+                  {leaderTabCounts.teamTotal}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '0.75rem' }} className="custom-scrollbar">
@@ -1843,12 +2011,27 @@ export default function ChatPage() {
             <p style={{ padding: '2rem 1rem', color: '#777', fontSize: '0.8rem', textAlign: 'center' }}>
               {searchQuery.trim().length < 2 ? 'Escribe al menos 2 caracteres para buscar mensajes.' : 'No hay contactos ni mensajes que coincidan.'}
             </p>
+          ) : userRole === 'SALES_LEADER' && filteredConversations.length === 0 && !searchQuery.trim() ? (
+            <p style={{ padding: '2.5rem 1rem', color: '#666', fontSize: '0.8rem', textAlign: 'center' }}>
+              {leaderInboxTab === 'mine'
+                ? 'No tienes leads asignados directamente a ti.'
+                : 'No hay leads asignados al resto del equipo.'}
+            </p>
           ) : filteredConversations.map(c => (
             <ConversationListItem
               key={c.id}
               conversation={c}
               isSelected={selectedId === c.id}
               matchSnippet={messageMatches[c.id]}
+              assignedAgentBadge={
+                userRole === 'SALES_LEADER' && leaderInboxTab === 'team'
+                  ? c.assignedToUserId
+                    ? orgUsersById.get(c.assignedToUserId)?.displayName ||
+                      orgUsersById.get(c.assignedToUserId)?.email ||
+                      'Asesor'
+                    : 'Sin asignar'
+                  : undefined
+              }
               onSelect={handleSelectConversation}
             />
           ))}
