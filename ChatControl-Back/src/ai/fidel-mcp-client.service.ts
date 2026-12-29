@@ -51,7 +51,7 @@ export class FidelMcpClientService {
   constructor(private readonly config: ConfigService) {
     this.mcpUrl = (
       this.config.get<string>('FIDEL_MCP_URL') ||
-      'https://fidelback-mcp.onrender.com/api'
+      'https://api.fidel.clearmindsec.com/api'
     ).replace(/\/$/, '');
     this.tenantKey =
       this.config.get<string>('FIDEL_MCP_TENANT_KEY') || 'fidel_live_clearminds_2026';

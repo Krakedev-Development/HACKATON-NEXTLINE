@@ -5,7 +5,7 @@ import { ChatModule } from '../chat/chat.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 
 @Module({
-  imports: [PrismaModule, forwardRef(() => ChatModule), IntegrationsModule],
+  imports: [PrismaModule, forwardRef(() => ChatModule), forwardRef(() => IntegrationsModule)],
   providers: [LeadAssignmentService],
   exports: [LeadAssignmentService],
 })

@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, NotFoundException, forwardRef } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SecretsCryptoService } from '../common/secrets-crypto.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
@@ -38,6 +38,7 @@ export class IntegrationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: SecretsCryptoService,
+    @Inject(forwardRef(() => WhatsAppService))
     private readonly whatsapp: WhatsAppService,
   ) {}
 
